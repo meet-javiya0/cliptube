@@ -1,0 +1,11 @@
+version: '3.8'
+
+services:
+  cliptube:
+    build: .
+    ports:
+      - "4028:4028"
+    restart: unless-stopped
+    environment:
+      - NODE_ENV=production
+      - PORT=4028

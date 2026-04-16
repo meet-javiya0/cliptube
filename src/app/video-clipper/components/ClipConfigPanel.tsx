@@ -2,8 +2,8 @@
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { toast } from 'sonner';
-import { Scissors, Music2, Film, AlertTriangle, Play, Loader2 } from 'lucide-react';
-import { VideoMeta, ClipJob, ProcessState } from './VideoClipperClient';
+import { Scissors, Music2, Film, AlertTriangle, Play, Loader2, Monitor } from 'lucide-react';
+import { VideoMeta, VideoFormat, ClipJob, ProcessState } from './VideoClipperClient';
 import TimeInput from './TimeInput';
 
 function clamp(val: number, min: number, max: number) {
@@ -19,13 +19,27 @@ function formatDuration(secs: number): string {
   return `${s}s`;
 }
 
-function estimateSize(durationSecs: number, format: 'mp4' | 'mp3'): string {
+function estimateSize(
+  durationSecs: number,
+  format: 'mp4' | 'mp3',
+  videoBitrate?: number,
+  audioBitrate?: number
+): string {
   if (durationSecs <= 0) return '—';
-  const mb =
-    format === 'mp4'
-      ? (durationSecs * 0.8).toFixed(1)
-      : (durationSecs * 0.12).toFixed(1);
-  return `~${mb} MB`;
+
+  if (format === 'mp3') {
+    // ~128 kbps for MP3 (VBR quality 2 is roughly this)
+    const bitsPerSec = audioBitrate || 128_000;
+    const mb = (durationSecs * bitsPerSec) / 8 / 1_048_576;
+    return `~${mb.toFixed(1)} MB`;
+  }
+
+  // For MP4: video bitrate + audio bitrate
+  const vBps = videoBitrate || 2_500_000; // fallback 2.5 Mbps
+  const aBps = audioBitrate || 128_000;   // fallback 128 kbps
+  const totalBps = vBps + aBps;
+  const mb = (durationSecs * totalBps) / 8 / 1_048_576;
+  return `~${mb.toFixed(1)} MB`;
 }
 
 type Props = {
@@ -33,13 +47,25 @@ type Props = {
   onClipChange: (job: ClipJob) => void;
   onProcess: (job: ClipJob) => void;
   processState: ProcessState;
+  availableFormats: VideoFormat[];
+  bestAudioItag: number | null;
+  bestAudioBitrate: number;
 };
 
-export default function ClipConfigPanel({ meta, onClipChange, onProcess, processState }: Props) {
+export default function ClipConfigPanel({
+  meta,
+  onClipChange,
+  onProcess,
+  processState,
+  availableFormats,
+  bestAudioItag,
+  bestAudioBitrate,
+}: Props) {
   const [format, setFormat] = useState<'mp4' | 'mp3'>('mp4');
   const [startSecs, setStartSecs] = useState(0);
   const [endSecs, setEndSecs] = useState(Math.min(60, meta.durationSeconds));
   const [rangeError, setRangeError] = useState('');
+  const [selectedQuality, setSelectedQuality] = useState<string>('');
 
   const MAX = meta.durationSeconds || 1;
   const clipDuration = Math.max(0, endSecs - startSecs);
@@ -57,7 +83,26 @@ export default function ClipConfigPanel({ meta, onClipChange, onProcess, process
     setStartSecs(0);
     setEndSecs(Math.min(60, meta.durationSeconds));
     setRangeError('');
+    setSelectedQuality('');
   }, [meta.id, meta.durationSeconds]);
+
+  // Auto-select best quality when formats arrive
+  useEffect(() => {
+    if (availableFormats.length > 0 && !selectedQuality) {
+      // Default to 720p if available, otherwise the first
+      const preferred =
+        availableFormats.find((f) => f.qualityLabel === '720p') ||
+        availableFormats.find((f) => f.qualityLabel === '1080p') ||
+        availableFormats[0];
+      if (preferred) {
+        setSelectedQuality(String(preferred.itag));
+      }
+    }
+  }, [availableFormats, selectedQuality]);
+
+  const selectedFormat = availableFormats.find(
+    (f) => String(f.itag) === selectedQuality
+  );
 
   const validate = useCallback(
     (start: number, end: number): string => {
@@ -78,6 +123,20 @@ export default function ClipConfigPanel({ meta, onClipChange, onProcess, process
     return Math.round(ratio * MAX);
   }, [MAX]);
 
+  const getCurrentJob = useCallback(
+    (start: number, end: number, fmt: 'mp4' | 'mp3'): ClipJob => {
+      const job: ClipJob = { startSeconds: start, endSeconds: end, format: fmt };
+      if (fmt === 'mp4' && selectedFormat) {
+        job.videoItag = selectedFormat.itag;
+        if (!selectedFormat.hasAudio && bestAudioItag) {
+          job.audioItag = bestAudioItag;
+        }
+      }
+      return job;
+    },
+    [selectedFormat, bestAudioItag]
+  );
+
   const handleTrackPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     if (isProcessing) return;
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -86,7 +145,6 @@ export default function ClipConfigPanel({ meta, onClipChange, onProcess, process
     const startDist = Math.abs(clickedSecs - startSecsRef.current);
     const endDist = Math.abs(clickedSecs - endSecsRef.current);
 
-    // Pick the closer handle; if equal distance, pick start if clicking left half, end if right
     if (startDist < endDist) {
       draggingRef.current = 'start';
     } else if (endDist < startDist) {
@@ -95,21 +153,20 @@ export default function ClipConfigPanel({ meta, onClipChange, onProcess, process
       draggingRef.current = clickedSecs <= startSecsRef.current ? 'start' : 'end';
     }
 
-    // Apply immediately on click
     if (draggingRef.current === 'start') {
       const adjusted = Math.min(clickedSecs, endSecsRef.current - 1);
       setStartSecs(adjusted);
       const err = validate(adjusted, endSecsRef.current);
       setRangeError(err);
-      if (!err) onClipChange({ startSeconds: adjusted, endSeconds: endSecsRef.current, format });
+      if (!err) onClipChange(getCurrentJob(adjusted, endSecsRef.current, format));
     } else {
       const adjusted = Math.max(clickedSecs, startSecsRef.current + 1);
       setEndSecs(adjusted);
       const err = validate(startSecsRef.current, adjusted);
       setRangeError(err);
-      if (!err) onClipChange({ startSeconds: startSecsRef.current, endSeconds: adjusted, format });
+      if (!err) onClipChange(getCurrentJob(startSecsRef.current, adjusted, format));
     }
-  }, [getSecsFromPointer, validate, onClipChange, format]);
+  }, [getSecsFromPointer, validate, onClipChange, format, getCurrentJob]);
 
   const handleTrackPointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     if (!draggingRef.current || isProcessing) return;
@@ -120,15 +177,15 @@ export default function ClipConfigPanel({ meta, onClipChange, onProcess, process
       setStartSecs(adjusted);
       const err = validate(adjusted, endSecsRef.current);
       setRangeError(err);
-      if (!err) onClipChange({ startSeconds: adjusted, endSeconds: endSecsRef.current, format });
+      if (!err) onClipChange(getCurrentJob(adjusted, endSecsRef.current, format));
     } else {
       const adjusted = Math.max(secs, startSecsRef.current + 1);
       setEndSecs(adjusted);
       const err = validate(startSecsRef.current, adjusted);
       setRangeError(err);
-      if (!err) onClipChange({ startSeconds: startSecsRef.current, endSeconds: adjusted, format });
+      if (!err) onClipChange(getCurrentJob(startSecsRef.current, adjusted, format));
     }
-  }, [getSecsFromPointer, validate, onClipChange, format]);
+  }, [getSecsFromPointer, validate, onClipChange, format, getCurrentJob]);
 
   const handleTrackPointerUp = useCallback(() => {
     draggingRef.current = null;
@@ -139,7 +196,7 @@ export default function ClipConfigPanel({ meta, onClipChange, onProcess, process
     setStartSecs(clamped);
     const err = validate(clamped, endSecs);
     setRangeError(err);
-    if (!err) onClipChange({ startSeconds: clamped, endSeconds: endSecs, format });
+    if (!err) onClipChange(getCurrentJob(clamped, endSecs, format));
   };
 
   const handleEndChange = (secs: number) => {
@@ -147,12 +204,16 @@ export default function ClipConfigPanel({ meta, onClipChange, onProcess, process
     setEndSecs(clamped);
     const err = validate(startSecs, clamped);
     setRangeError(err);
-    if (!err) onClipChange({ startSeconds: startSecs, endSeconds: clamped, format });
+    if (!err) onClipChange(getCurrentJob(startSecs, clamped, format));
   };
 
   const handleFormatChange = (f: 'mp4' | 'mp3') => {
     setFormat(f);
-    onClipChange({ startSeconds: startSecs, endSeconds: endSecs, format: f });
+    onClipChange(getCurrentJob(startSecs, endSecs, f));
+  };
+
+  const handleQualityChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    setSelectedQuality(e.target.value);
   };
 
   const handleProcess = () => {
@@ -162,10 +223,11 @@ export default function ClipConfigPanel({ meta, onClipChange, onProcess, process
       toast.error('Invalid clip range', { description: err });
       return;
     }
+    const qualityLabel = selectedFormat?.qualityLabel || '';
     toast.info(`Processing ${format.toUpperCase()} clip…`, {
-      description: `${formatDuration(startSecs)} → ${formatDuration(endSecs)}`,
+      description: `${formatDuration(startSecs)} → ${formatDuration(endSecs)}${qualityLabel ? ` • ${qualityLabel}` : ''}`,
     });
-    onProcess({ startSeconds: startSecs, endSeconds: endSecs, format });
+    onProcess(getCurrentJob(startSecs, endSecs, format));
   };
 
   const isProcessing = processState.status === 'processing' || processState.status === 'validating';
@@ -217,6 +279,56 @@ export default function ClipConfigPanel({ meta, onClipChange, onProcess, process
         </div>
       </div>
 
+      {/* Quality Selector — only for MP4 */}
+      {format === 'mp4' && availableFormats.length > 0 && (
+        <div>
+          <label className="block text-xs font-medium text-[hsl(var(--muted-foreground))] uppercase tracking-widest mb-2">
+            Video Quality
+          </label>
+          <div className="relative">
+            <Monitor
+              size={14}
+              className="absolute left-3 top-1/2 -translate-y-1/2 text-[hsl(var(--muted-foreground))] pointer-events-none"
+            />
+            <select
+              value={selectedQuality}
+              onChange={handleQualityChange}
+              disabled={isProcessing}
+              className="w-full appearance-none bg-[hsl(var(--muted)/0.5)] border border-[hsl(var(--border))] rounded-lg pl-9 pr-10 py-2.5 text-sm text-[hsl(var(--foreground))] font-medium focus:outline-none focus:border-[hsl(var(--primary)/0.5)] transition-colors duration-150 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+            >
+              {availableFormats.map((f) => (
+                <option
+                  key={`quality-${f.itag}`}
+                  value={String(f.itag)}
+                  className="bg-[hsl(var(--card))] text-[hsl(var(--foreground))]"
+                >
+                  {f.qualityLabel} ({f.width}×{f.height})
+                  {f.hasAudio ? ' • muxed' : ''}
+                </option>
+              ))}
+            </select>
+            {/* Dropdown arrow */}
+            <div className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none">
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+                <path
+                  d="M3 4.5L6 7.5L9 4.5"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className="text-[hsl(var(--muted-foreground))]"
+                />
+              </svg>
+            </div>
+          </div>
+          {selectedFormat && !selectedFormat.hasAudio && (
+            <p className="text-[10px] text-[hsl(var(--muted-foreground))] mt-1.5">
+              Video-only stream — audio will be merged automatically.
+            </p>
+          )}
+        </div>
+      )}
+
       {/* Time Range */}
       <div>
         <label className="block text-xs font-medium text-[hsl(var(--muted-foreground))] uppercase tracking-widest mb-3">
@@ -241,9 +353,8 @@ export default function ClipConfigPanel({ meta, onClipChange, onProcess, process
           />
         </div>
 
-        {/* Visual range bar — pointer-event based dual slider */}
+        {/* Visual range bar */}
         <div className="relative mb-2 py-3">
-          {/* Track background */}
           <div
             ref={trackRef}
             className={`h-2 w-full rounded-full bg-[hsl(var(--muted))] relative ${isProcessing ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}`}
@@ -252,7 +363,6 @@ export default function ClipConfigPanel({ meta, onClipChange, onProcess, process
             onPointerUp={handleTrackPointerUp}
             onPointerLeave={handleTrackPointerUp}
           >
-            {/* Selected range highlight */}
             <div
               className="absolute h-full bg-[hsl(var(--primary)/0.7)] rounded-full"
               style={{ left: `${startPct}%`, width: `${endPct - startPct}%` }}
@@ -298,14 +408,23 @@ export default function ClipConfigPanel({ meta, onClipChange, onProcess, process
         <div className="space-y-0.5 text-right">
           <p className="text-xs text-[hsl(var(--muted-foreground))]">Est. file size</p>
           <p className="text-[hsl(var(--foreground))] font-semibold text-sm tabular-nums">
-            {clipDuration > 0 ? estimateSize(clipDuration, format) : '—'}
+            {clipDuration > 0
+              ? estimateSize(
+                  clipDuration,
+                  format,
+                  selectedFormat?.bitrate,
+                  bestAudioBitrate || undefined
+                )
+              : '—'}
           </p>
         </div>
         <div className="h-8 w-px bg-[hsl(var(--border))]" />
         <div className="space-y-0.5 text-right">
-          <p className="text-xs text-[hsl(var(--muted-foreground))]">Format</p>
+          <p className="text-xs text-[hsl(var(--muted-foreground))]">Quality</p>
           <p className="text-[hsl(var(--foreground))] font-semibold text-sm uppercase">
-            {format}
+            {format === 'mp4' && selectedFormat
+              ? `${format} ${selectedFormat.qualityLabel}`
+              : format}
           </p>
         </div>
       </div>
@@ -326,6 +445,9 @@ export default function ClipConfigPanel({ meta, onClipChange, onProcess, process
           <>
             <Play size={16} />
             {format === 'mp4' ? 'Clip & Download MP4' : 'Convert & Download MP3'}
+            {format === 'mp4' && selectedFormat && (
+              <span className="text-xs opacity-75 ml-1">({selectedFormat.qualityLabel})</span>
+            )}
           </>
         )}
       </button>

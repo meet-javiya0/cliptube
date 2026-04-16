@@ -1,123 +1,143 @@
-import { NextRequest, NextResponse } from 'next/server';
-import { Innertube } from 'youtubei.js';
+import { NextResponse } from 'next/server';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
+import { readFile, mkdir, rm, access, readdir } from 'fs/promises';
+import { join } from 'path';
+import { tmpdir } from 'os';
 
-export async function GET(request: NextRequest) {
-  const { searchParams } = new URL(request.url);
-  const videoId = searchParams.get('videoId');
-  const format = searchParams.get('format') as 'mp4' | 'mp3' | null;
-  const startSeconds = parseInt(searchParams.get('start') || '0', 10);
-  const endSeconds = parseInt(searchParams.get('end') || '0', 10);
-  const fileName = searchParams.get('fileName') || `cliptube_clip.${format}`;
+const execFileAsync = promisify(execFile);
 
-  if (!videoId || !format) {
-    return NextResponse.json({ error: 'Missing required parameters' }, { status: 400 });
+// ── Helper: Download and Trim with yt-dlp ──
+async function downloadClipWithYtDlp(
+  videoId: string,
+  start: number,
+  end: number,
+  format: 'mp4' | 'mp3',
+  outputPath: string
+): Promise<void> {
+  const url = `https://www.youtube.com/watch?v=${videoId}`;
+  
+  // Format start/end for yt-dlp (HH:MM:SS or seconds)
+  // yt-dlp supports "*SS.SS-SS.SS" for download-sections
+  const sectionSpec = `*${start}-${end}`;
+
+  let args: string[] = [];
+  
+  if (format === 'mp4') {
+    args = [
+      '--download-sections', sectionSpec,
+      '--force-keyframes-at-cuts',
+      '-f', 'bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best',
+      '--merge-output-format', 'mp4',
+      '-o', outputPath,
+      url
+    ];
+  } else {
+    // MP3
+    args = [
+      '--download-sections', sectionSpec,
+      '--force-keyframes-at-cuts',
+      '-f', 'bestaudio/best',
+      '--extract-audio',
+      '--audio-format', 'mp3',
+      '--audio-quality', '0',
+      '-o', outputPath.replace('.mp3', '.%(ext)s'), // yt-dlp adds extension
+      url
+    ];
   }
 
+  console.log(`[clip] Running yt-dlp: yt-dlp ${args.join(' ')}`);
+  
   try {
-    const yt = await Innertube.create({ cache: undefined, generate_session_locally: true });
-
-    // Get streaming data using InnerTube — no format lookup errors
-    const streamingFormat = await yt.getStreamingData(videoId, {
-      type: format === 'mp3' ? 'audio' : 'video+audio',
-      quality: 'best',
-      format: format === 'mp3' ? undefined : 'mp4',
-    });
-
-    if (!streamingFormat || !streamingFormat.url) {
-      // Fallback: try audio-only for mp4 if video+audio not available
-      const fallback = await yt.getStreamingData(videoId, {
-        type: 'audio',
-        quality: 'best',
-      });
-
-      if (!fallback || !fallback.url) {
-        return NextResponse.json(
-          { error: 'No streamable format found for this video' },
-          { status: 404 }
-        );
-      }
-
-      return await proxyStream(fallback.url, fileName, format, startSeconds, endSeconds, 0);
-    }
-
-    // Get video info for duration (used for byte-range clipping)
-    let totalDuration = 0;
-    try {
-      const info = await yt.getBasicInfo(videoId);
-      totalDuration = info.basic_info?.duration ?? 0;
-    } catch {
-      // Non-fatal — byte-range trimming just won't apply
-    }
-
-    return await proxyStream(
-      streamingFormat.url,
-      fileName,
-      format,
-      startSeconds,
-      endSeconds,
-      totalDuration,
-      (streamingFormat as any).content_length
-    );
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Unknown error';
-    console.error('[clip API error]', message);
-    return NextResponse.json({ error: message }, { status: 500 });
+    const { stdout, stderr } = await execFileAsync('yt-dlp', args);
+    console.log('[clip] yt-dlp stdout:', stdout);
+    if (stderr) console.warn('[clip] yt-dlp stderr:', stderr);
+  } catch (err: any) {
+    console.error('[clip] yt-dlp error:', err.stderr || err.message);
+    throw new Error(`yt-dlp failed: ${err.stderr ? err.stderr.slice(0, 500) : err.message}`);
   }
 }
 
-async function proxyStream(
-  mediaUrl: string,
-  fileName: string,
-  format: 'mp4' | 'mp3',
-  startSeconds: number,
-  endSeconds: number,
-  totalDuration: number,
-  contentLength?: string | number
-) {
-  const headers: HeadersInit = {
-    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-    Referer: 'https://www.youtube.com/',
-    Origin: 'https://www.youtube.com',
-  };
+export async function GET(request: Request) {
+  const { searchParams } = new URL(request.url);
+  const videoId = searchParams.get('videoId');
+  const format = searchParams.get('format') as 'mp4' | 'mp3';
+  const startParam = searchParams.get('start');
+  const endParam = searchParams.get('end');
+  const fileName = searchParams.get('fileName') || 'clip';
 
-  // Apply byte-range trimming if we have enough info
-  if (
-    totalDuration > 0 &&
-    contentLength &&
-    startSeconds >= 0 &&
-    endSeconds > startSeconds
-  ) {
-    const totalBytes = parseInt(String(contentLength), 10);
-    const startByte = Math.floor((startSeconds / totalDuration) * totalBytes);
-    const endByte = Math.min(
-      Math.floor((endSeconds / totalDuration) * totalBytes) - 1,
-      totalBytes - 1
+  if (!videoId || !format || !startParam || !endParam) {
+    return NextResponse.json(
+      { error: 'Missing required parameters: videoId, format, start, end' },
+      { status: 400 }
     );
-    if (startByte < endByte) {
-      headers['Range'] = `bytes=${startByte}-${endByte}`;
+  }
+
+  const startSeconds = parseFloat(startParam);
+  const endSeconds = parseFloat(endParam);
+
+  const jobId = `${Date.now()}-${Math.random().toString(36).substring(7)}`;
+  const workDir = join(tmpdir(), `cliptube-${jobId}`);
+  const outputPath = join(workDir, `output.${format}`);
+
+  try {
+    await mkdir(workDir, { recursive: true });
+
+    console.log(`[clip] Processing ${videoId} (${startSeconds}s to ${endSeconds}s) as ${format}…`);
+    
+    await downloadClipWithYtDlp(videoId, startSeconds, endSeconds, format, outputPath);
+
+    // Identify the final output file (handled yt-dlp's automatic extension appending)
+    let finalPath = outputPath;
+    try {
+      await access(finalPath);
+    } catch {
+      // Try with .mp3 or .mp4 if it failed
+      finalPath = outputPath + (format === 'mp3' ? '.mp3' : '.mp4');
+      try {
+        await access(finalPath);
+      } catch {
+         // Search the directory for any file starting with 'output'
+         const files = await readdir(workDir);
+         const found = files.find(f => f.startsWith('output'));
+         if (found) {
+           finalPath = join(workDir, found);
+         } else {
+           throw new Error('Output file not found after yt-dlp successfully exited.');
+         }
+      }
+    }
+
+    const outputBuf = await readFile(finalPath);
+    const outputSize = outputBuf.byteLength;
+
+    return new Response(outputBuf, {
+      status: 200,
+      headers: {
+        'Content-Type': format === 'mp3' ? 'audio/mpeg' : 'video/mp4',
+        'Content-Disposition': `attachment; filename="${encodeURIComponent(fileName)}"`,
+        'Content-Length': outputSize.toString(),
+        'Cache-Control': 'no-store',
+      },
+    });
+  } catch (err: any) {
+    const message = err.message || 'Unknown error';
+    console.error('[clip API error]', message);
+    if (err.stack) console.error(err.stack);
+    
+    return NextResponse.json(
+      { 
+        error: message, 
+        details: err.stack ? err.stack.slice(0, 500) : 'No stack trace available'
+      }, 
+      { status: 500 }
+    );
+  } finally {
+    // Clean up temp directory recursively
+    try {
+      await rm(workDir, { recursive: true, force: true });
+    } catch (cleanupErr) {
+      console.error('[clip] Cleanup error:', cleanupErr);
     }
   }
-
-  const mediaRes = await fetch(mediaUrl, { headers });
-
-  if (!mediaRes.ok && mediaRes.status !== 206) {
-    return NextResponse.json(
-      { error: `Failed to fetch media stream: ${mediaRes.status}` },
-      { status: 502 }
-    );
-  }
-
-  const contentType = format === 'mp3' ? 'audio/mpeg' : 'video/mp4';
-
-  return new NextResponse(mediaRes.body, {
-    status: 200,
-    headers: {
-      'Content-Type': contentType,
-      'Content-Disposition': `attachment; filename="${encodeURIComponent(fileName)}"`,
-      'Cache-Control': 'no-store',
-      ...(mediaRes.headers.get('Content-Length')
-        ? { 'Content-Length': mediaRes.headers.get('Content-Length')! }
-        : {}),
-    },
-  });
 }

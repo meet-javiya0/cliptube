@@ -19,10 +19,23 @@ export type VideoMeta = {
   publishedAt: string;
 };
 
+export type VideoFormat = {
+  itag: number;
+  qualityLabel: string;
+  mimeType: string;
+  width: number;
+  height: number;
+  hasAudio: boolean;
+  type: 'muxed' | 'video';
+  bitrate: number;
+};
+
 export type ClipJob = {
   startSeconds: number;
   endSeconds: number;
   format: 'mp4' | 'mp3';
+  videoItag?: number;
+  audioItag?: number;
 };
 
 export type ProcessState =
@@ -36,11 +49,29 @@ export default function VideoClipperClient() {
   const [videoMeta, setVideoMeta] = useState<VideoMeta | null>(null);
   const [clipJob, setClipJob] = useState<ClipJob | null>(null);
   const [processState, setProcessState] = useState<ProcessState>({ status: 'idle' });
+  const [availableFormats, setAvailableFormats] = useState<VideoFormat[]>([]);
+  const [bestAudioItag, setBestAudioItag] = useState<number | null>(null);
+  const [bestAudioBitrate, setBestAudioBitrate] = useState(0);
 
   const handleVideoLoaded = useCallback((meta: VideoMeta) => {
     setVideoMeta(meta);
     setClipJob(null);
     setProcessState({ status: 'idle' });
+
+    // Fetch available quality formats
+    fetch(`/api/formats?videoId=${meta.id}`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.formats) {
+          setAvailableFormats(data.formats);
+          setBestAudioItag(data.bestAudioItag ?? null);
+          setBestAudioBitrate(data.bestAudioBitrate ?? 0);
+        }
+      })
+      .catch(() => {
+        setAvailableFormats([]);
+        setBestAudioItag(null);
+      });
   }, []);
 
   const handleClipSubmit = useCallback((job: ClipJob) => {
@@ -65,16 +96,17 @@ export default function VideoClipperClient() {
       const stages =
         job.format === 'mp4'
           ? [
-              { label: 'Fetching video stream…', pct: 15 },
-              { label: 'Extracting segment…', pct: 40 },
-              { label: 'Re-encoding clip…', pct: 70 },
+              { label: 'Fetching video & audio streams…', pct: 10 },
+              { label: 'Merging streams…', pct: 30 },
+              { label: 'Trimming segment…', pct: 55 },
+              { label: 'Encoding clip…', pct: 75 },
               { label: 'Packaging MP4…', pct: 90 },
             ]
           : [
               { label: 'Fetching audio stream…', pct: 15 },
               { label: 'Extracting segment…', pct: 35 },
               { label: 'Converting to MP3…', pct: 65 },
-              { label: 'Applying ID3 tags…', pct: 85 },
+              { label: 'Finalising…', pct: 85 },
             ];
 
       let stageIdx = 0;
@@ -86,7 +118,7 @@ export default function VideoClipperClient() {
         setProcessState({ status: 'processing', progress: stage.pct, stage: stage.label });
         stageIdx++;
         if (stageIdx < stages.length) {
-          setTimeout(tick, 700 + Math.random() * 500);
+          setTimeout(tick, 1200 + Math.random() * 800);
         }
       };
       setTimeout(tick, 400);
@@ -99,6 +131,8 @@ export default function VideoClipperClient() {
           end: String(job.endSeconds),
           fileName,
         });
+        if (job.videoItag) params.set('videoItag', String(job.videoItag));
+        if (job.audioItag) params.set('audioItag', String(job.audioItag));
 
         const response = await fetch(`/api/clip?${params.toString()}`);
 
@@ -169,6 +203,9 @@ export default function VideoClipperClient() {
                 onClipChange={handleClipSubmit}
                 onProcess={handleProcessStart}
                 processState={processState}
+                availableFormats={availableFormats}
+                bestAudioItag={bestAudioItag}
+                bestAudioBitrate={bestAudioBitrate}
               />
               {(processState.status === 'processing' ||
                 processState.status === 'ready' ||
