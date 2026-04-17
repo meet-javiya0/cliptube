@@ -1,4 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
+
+const execFileAsync = promisify(execFile);
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
@@ -8,20 +12,40 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Missing videoId parameter' }, { status: 400 });
   }
 
-  const apiKey = process.env.YOUTUBE_API_KEY;
-  if (!apiKey) {
-    return NextResponse.json({ error: 'YouTube API key not configured on server' }, { status: 500 });
+  try {
+    const url = `https://www.youtube.com/watch?v=${videoId}`;
+    const { stdout } = await execFileAsync('yt-dlp', [
+      '-j',
+      '--skip-download',
+      url
+    ]);
+
+    const info = JSON.parse(stdout);
+    
+    // Normalize response to match what the frontend expects
+    const response = {
+      items: [{
+        id: info.id,
+        snippet: {
+          title: info.title,
+          channelTitle: info.uploader,
+          publishedAt: info.upload_date,
+          thumbnails: {
+            high: { url: info.thumbnail }
+          }
+        },
+        contentDetails: {
+          duration: `PT${info.duration}S`
+        },
+        statistics: {
+          viewCount: info.view_count?.toString() || '0'
+        }
+      }]
+    };
+
+    return NextResponse.json(response);
+  } catch (err: any) {
+    console.error('[youtube-meta error]', err.message);
+    return NextResponse.json({ error: 'Failed to fetch video metadata via yt-dlp' }, { status: 500 });
   }
-
-  const dataUrl = `https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails,statistics&id=${videoId}&key=${apiKey}`;
-  const dataRes = await fetch(dataUrl);
-
-  if (!dataRes.ok) {
-    const errData = await dataRes.json().catch(() => ({}));
-    const msg = errData?.error?.message || 'YouTube Data API request failed.';
-    return NextResponse.json({ error: msg }, { status: dataRes.status });
-  }
-
-  const data = await dataRes.json();
-  return NextResponse.json(data);
 }

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import AppImage from '@/components/ui/AppImage';
+import Image from 'next/image';
 import { VideoMeta } from './VideoClipperClient';
 import { Eye, Calendar, Clock, ExternalLink, PlayCircle } from 'lucide-react';
 
@@ -23,7 +23,7 @@ export default function VideoMetaCard({ meta }: Props) {
       {/* Thumbnail */}
       <div className="relative w-full aspect-video bg-[hsl(var(--muted))] group">
         {!imgError ? (
-          <AppImage
+          <Image
             src={meta.thumbnail}
             alt={`Thumbnail for ${meta.title}`}
             fill

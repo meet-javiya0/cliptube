@@ -4,7 +4,7 @@ services:
   cliptube:
     build: .
     ports:
-      - "4028:4028"
+      - "3000:4028"
     restart: unless-stopped
     environment:
       - NODE_ENV=production

@@ -49,31 +49,22 @@ function parseDuration(iso8601: string): number {
   return h * 3600 + m * 60 + s;
 }
 
-async function fetchVideoMeta(videoId: string, apiKey: string): Promise<VideoMeta> {
-  // Step 1: Always fetch basic info via oEmbed (no API key needed)
+async function fetchVideoMeta(videoId: string): Promise<VideoMeta> {
+  // Step 1: Always fetch basic info via oEmbed for quick initial data (optional but good for fallback)
   const oembedUrl = `https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${videoId}&format=json`;
   const oembedRes = await fetch(oembedUrl);
-  if (!oembedRes.ok) {
-    throw new Error('Video not found or is private/unavailable.');
+  
+  let oembedData = { title: 'Unknown Title', author_name: 'Unknown Channel' };
+  if (oembedRes.ok) {
+    oembedData = await oembedRes.json();
   }
-  const oembed = await oembedRes.json();
 
-  const title: string = oembed.title || 'Unknown Title';
-  const channel: string = oembed.author_name || 'Unknown Channel';
+  const title: string = oembedData.title || 'Unknown Title';
+  const channel: string = oembedData.author_name || 'Unknown Channel';
   const thumbnail = `https://img.youtube.com/vi/${videoId}/maxresdefault.jpg`;
 
-  // Step 2: Try manual API key first, then fall back to server-side key via API route
-  const useManualKey = apiKey.trim().length > 0;
-
-  let dataRes: Response;
-  if (useManualKey) {
-    // Use the manually entered key directly
-    const dataUrl = `https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails,statistics&id=${videoId}&key=${apiKey.trim()}`;
-    dataRes = await fetch(dataUrl);
-  } else {
-    // Use the server-side YOUTUBE_API_KEY via the internal API route
-    dataRes = await fetch(`/api/youtube-meta?videoId=${videoId}`);
-  }
+  // Step 2: Fetch full metadata from our internal API (using yt-dlp)
+  const dataRes = await fetch(`/api/youtube-meta?videoId=${videoId}`);
 
   if (dataRes.ok) {
     const data = await dataRes.json();
@@ -93,14 +84,13 @@ async function fetchVideoMeta(videoId: string, apiKey: string): Promise<VideoMet
         publishedAt: formatPublishedAt(snippet.publishedAt || ''),
       };
     } else if (data.error) {
-      // Server route returned an error object
       throw new Error(data.error);
     } else {
-      throw new Error('Video not found via YouTube Data API. Check the video ID or API key.');
+      throw new Error('Video metadata not found.');
     }
   } else {
     const errData = await dataRes.json().catch(() => ({}));
-    const msg = errData?.error?.message || errData?.error || 'YouTube Data API request failed.';
+    const msg = errData?.error?.message || errData?.error || 'Failed to fetch video metadata.';
     throw new Error(msg);
   }
 }
@@ -113,8 +103,6 @@ export default function UrlInputSection({ onVideoLoaded }: Props) {
   const [url, setUrl] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [apiKey, setApiKey] = useState('');
-  const [showApiKey, setShowApiKey] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const handleClear = () => {
@@ -138,7 +126,7 @@ export default function UrlInputSection({ onVideoLoaded }: Props) {
     }
     setLoading(true);
     try {
-      const meta = await fetchVideoMeta(videoId, apiKey);
+      const meta = await fetchVideoMeta(videoId);
       toast.success('Video loaded', { description: meta.title.slice(0, 60) + (meta.title.length > 60 ? '…' : '') });
       onVideoLoaded(meta);
     } catch (err: unknown) {
@@ -231,57 +219,6 @@ export default function UrlInputSection({ onVideoLoaded }: Props) {
         <p className="text-center text-xs text-[hsl(var(--muted-foreground))] mt-3">
           Supports youtube.com/watch, youtu.be, YouTube Shorts, and embed links
         </p>
-
-        {/* YouTube API Key section */}
-        <div className="mt-3 max-w-2xl mx-auto">
-          <button
-            type="button"
-            onClick={() => setShowApiKey((v) => !v)}
-            className="flex items-center gap-1.5 text-xs text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] transition-colors mx-auto"
-          >
-            <Key size={12} />
-            <span>{showApiKey ? 'Hide' : 'Add'} YouTube Data API key</span>
-            {showApiKey ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-          </button>
-          {showApiKey && (
-            <div className="mt-2 animate-fade-in">
-              <div className="flex items-center gap-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-3 py-2">
-                <Key size={14} className="text-[hsl(var(--muted-foreground))] shrink-0" />
-                <input
-                  type="text"
-                  value={apiKey}
-                  onChange={(e) => setApiKey(e.target.value)}
-                  placeholder="AIza... (enables view count, duration & upload date)"
-                  className="flex-1 bg-transparent text-[hsl(var(--foreground))] placeholder-[hsl(var(--muted-foreground))] text-xs py-1 outline-none min-w-0 font-mono"
-                  autoComplete="off"
-                  spellCheck={false}
-                />
-                {apiKey && (
-                  <button
-                    type="button"
-                    onClick={() => setApiKey('')}
-                    className="p-0.5 rounded text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] transition-colors"
-                    aria-label="Clear API key"
-                  >
-                    <X size={12} />
-                  </button>
-                )}
-              </div>
-              <p className="text-[10px] text-[hsl(var(--muted-foreground))] mt-1.5 text-center">
-                Without an API key, only title and channel are fetched. Duration, views, and upload date require a{' '}
-                <a
-                  href="https://console.cloud.google.com/apis/library/youtube.googleapis.com"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-[hsl(var(--primary))] hover:underline"
-                >
-                  YouTube Data API v3 key
-                </a>
-                .
-              </p>
-            </div>
-          )}
-        </div>
       </form>
     </div>
   );

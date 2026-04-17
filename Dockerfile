@@ -1,25 +1,23 @@
-# Build stage
-FROM node:20-slim AS builder
+# Stage 1: Dependencies
+FROM node:20-slim AS deps
 WORKDIR /app
-
-# Install dependencies needed for build
-RUN apt-get update && apt-get install -y \
-    python3 \
-    curl \
-    && rm -rf /var/lib/apt/lists/*
-
 COPY package*.json ./
 RUN npm install
 
+# Stage 2: Build
+FROM node:20-slim AS builder
+WORKDIR /app
+COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 RUN npm run build
 
-# Production stage
+# Stage 3: Production Runner
 FROM node:20-slim AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production
 ENV PORT=4028
+ENV HOSTNAME="0.0.0.0"
 
 # Install system dependencies: ffmpeg, python3 (required by yt-dlp)
 RUN apt-get update && apt-get install -y \
@@ -30,15 +28,14 @@ RUN apt-get update && apt-get install -y \
     && chmod a+rx /usr/local/bin/yt-dlp \
     && rm -rf /var/lib/apt/lists/*
 
-# Create a non-root user for security
-RUN addgroup --system --gid 1001 nodejs
-RUN adduser --system --uid 1001 nextjs
+# Create a non-root user
+RUN addgroup --system --gid 1001 nodejs && \
+    adduser --system --uid 1001 nextjs
 
-# Copy built assets
+# Copy standalone build and static assets
 COPY --from=builder /app/public ./public
-COPY --from=builder /app/.next ./.next
-COPY --from=builder /app/node_modules ./node_modules
-COPY --from=builder /app/package.json ./package.json
+COPY --from=builder /app/.next/standalone ./
+COPY --from=builder /app/.next/static ./.next/static
 
 # Set ownership
 RUN chown -R nextjs:nodejs /app
@@ -47,5 +44,5 @@ USER nextjs
 
 EXPOSE 4028
 
-# Start the application
-CMD ["npm", "run", "start"]
+# Start using the standalone server
+CMD ["node", "server.js"]

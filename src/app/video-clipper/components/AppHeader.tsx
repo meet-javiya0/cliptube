@@ -13,17 +13,8 @@ export default function AppHeader() {
           <span className="font-semibold text-[15px] tracking-tight text-[hsl(var(--foreground))]">
             ClipTube
           </span>
-          <span className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-[hsl(var(--primary)/0.15)] text-[hsl(var(--primary))] border border-[hsl(var(--primary)/0.3)] uppercase tracking-wider">
-            Beta
-          </span>
         </div>
         <nav className="flex items-center gap-1">
-          <a
-            href="/video-clipper"
-            className="px-3 py-1.5 rounded-md text-sm font-medium text-[hsl(var(--foreground))] bg-[hsl(var(--muted))] transition-colors duration-150"
-          >
-            Clipper
-          </a>
         </nav>
       </div>
     </header>
