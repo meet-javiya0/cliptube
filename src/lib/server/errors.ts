@@ -29,7 +29,10 @@ const KNOWN: [RegExp, string, number][] = [
 export function toUserError(err: unknown, fallback: string): UserError {
   if (err instanceof UserError) return err;
   if (err instanceof DOMException && err.name === 'TimeoutError') {
-    return new UserError('This took too long and was stopped. Try a shorter clip.', 504);
+    return new UserError(
+      'This took too long and was stopped. Check the internet connection of the server, or try a shorter clip.',
+      504
+    );
   }
   if (err instanceof CommandError) {
     if (err.message.endsWith('not found')) {

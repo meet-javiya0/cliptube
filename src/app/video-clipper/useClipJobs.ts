@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import type { ClipEvent, ClipRequest } from '@/lib/clip';
+import type { ClipEvent, ClipFormat, ClipRequest, JoinRequest } from '@/lib/clip';
+import { loadJobs, saveChanges } from './jobStorage';
 
 // Each running clip keeps a connection open, and browsers allow about six per site.
 const MAX_CONNECTIONS = 3;
@@ -13,7 +14,11 @@ export type JobState =
   | { status: 'ready'; id: string; fileName: string; size: number }
   | { status: 'error'; message: string };
 
-export type ClipJob = { key: string; request: ClipRequest; state: JobState };
+export type JobTask =
+  | { kind: 'clip'; request: ClipRequest }
+  | { kind: 'join'; request: JoinRequest; format: ClipFormat };
+
+export type ClipJob = { key: string; task: JobTask; state: JobState };
 
 async function readEvents(response: Response, onEvent: (event: ClipEvent) => void) {
   const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
@@ -42,19 +47,34 @@ function toState(event: ClipEvent): JobState {
 
 export function useClipJobs() {
   const [jobs, setJobs] = useState<ClipJob[]>([]);
+  const [restored, setRestored] = useState(false);
   const running = useRef(new Map<string, AbortController>());
-  const waiting = useRef<{ key: string; request: ClipRequest }[]>([]);
+  const waiting = useRef<{ key: string; task: JobTask }[]>([]);
   const nextKey = useRef(0);
+  const savedJobs = useRef<ClipJob[]>([]);
 
   useEffect(() => {
+    let active = true;
+    void loadJobs().then((saved) => {
+      if (!active) return;
+      setJobs((all) => [...all, ...saved]);
+      setRestored(true);
+    });
     const controllers = running.current;
     return () => {
+      active = false;
       waiting.current = [];
       controllers.forEach((controller) => controller.abort());
     };
   }, []);
 
-  const process = useCallback(async function start(key: string, request: ClipRequest) {
+  useEffect(() => {
+    if (!restored) return;
+    saveChanges(savedJobs.current, jobs);
+    savedJobs.current = jobs;
+  }, [jobs, restored]);
+
+  const process = useCallback(async function start(key: string, task: JobTask) {
     const controller = new AbortController();
     running.current.set(key, controller);
     const setState = (state: JobState) => {
@@ -65,10 +85,10 @@ export function useClipJobs() {
     let finished = false;
     setState({ status: 'working', stage: 'Starting', percent: null });
     try {
-      const response = await fetch('/api/clips', {
+      const response = await fetch(task.kind === 'join' ? '/api/clips/join' : '/api/clips', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(request),
+        body: JSON.stringify(task.request),
         signal: controller.signal,
       });
       if (!response.ok) {
@@ -87,23 +107,28 @@ export function useClipJobs() {
     } finally {
       running.current.delete(key);
       const next = waiting.current.shift();
-      if (next) void start(next.key, next.request);
+      if (next) void start(next.key, next.task);
     }
   }, []);
 
   const schedule = useCallback(
-    (key: string, request: ClipRequest) => {
-      if (running.current.size < MAX_CONNECTIONS) void process(key, request);
-      else waiting.current.push({ key, request });
+    (key: string, task: JobTask) => {
+      if (running.current.size < MAX_CONNECTIONS) void process(key, task);
+      else waiting.current.push({ key, task });
     },
     [process]
   );
 
   const add = useCallback(
-    (request: ClipRequest) => {
-      const key = String(nextKey.current++);
-      setJobs((all) => [{ key, request, state: { status: 'queued' } }, ...all]);
-      schedule(key, request);
+    (tasks: JobTask[]) => {
+      const added = tasks.map((task): ClipJob => {
+        // Sortable by time, and different in every tab.
+        const count = String(nextKey.current++).padStart(4, '0');
+        const key = `${Date.now()}-${count}-${Math.random().toString(36).slice(2, 8)}`;
+        return { key, task, state: { status: 'queued' } };
+      });
+      setJobs((all) => [...added.toReversed(), ...all]);
+      added.forEach((job) => schedule(job.key, job.task));
     },
     [schedule]
   );
@@ -115,7 +140,7 @@ export function useClipJobs() {
           other.key === job.key ? { ...other, state: { status: 'queued' } } : other
         )
       );
-      schedule(job.key, job.request);
+      schedule(job.key, job.task);
     },
     [schedule]
   );

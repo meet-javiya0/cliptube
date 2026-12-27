@@ -5,6 +5,18 @@ export type ClipFormat = (typeof CLIP_FORMATS)[number];
 
 export const MAX_CLIP_SECONDS: Record<ClipFormat, number> = { mp4: 3600, mp3: 3600, gif: 30 };
 
+export const MP3_BITRATES = [320, 192, 128] as const;
+export const GIF_WIDTHS = [640, 480, 320] as const;
+export const GIF_SPEEDS = [20, 12, 8] as const;
+export const CROP_SHAPES = ['9:16', '1:1'] as const;
+export const CROP_POSITIONS = ['left', 'center', 'right'] as const;
+export const MAX_JOIN_CLIPS = 20;
+
+export type Crop = {
+  shape: (typeof CROP_SHAPES)[number];
+  position: (typeof CROP_POSITIONS)[number];
+};
+export type Chapter = { title: string; start: number; end: number };
 export type Quality = { resolution: number; kbps: number };
 export type SubtitleTrack = { lang: string; name: string; auto: boolean };
 
@@ -18,6 +30,7 @@ export type VideoInfo = {
   uploadDate: string | null;
   qualities: Quality[];
   subtitles: SubtitleTrack[];
+  chapters: Chapter[];
 };
 
 export type ClipRequest = {
@@ -31,7 +44,13 @@ export type ClipRequest = {
   /** Cut exactly at the chosen times (re-encodes) instead of at the nearest keyframe. */
   precise: boolean;
   subtitle?: { lang: string; auto: boolean };
+  /** MP3 bitrate in kbit/s. Best variable quality when missing. */
+  mp3Kbps?: number;
+  gif?: { width: number; fps: number };
+  crop?: Crop;
 };
+
+export type JoinRequest = { ids: string[]; title: string };
 
 export type ClipEvent =
   | { type: 'queued' }
@@ -99,17 +118,54 @@ export function parseClipRequest(body: unknown): { clip: ClipRequest } | { error
     if (format === 'mp4') clip.subtitle = { lang: s.lang, auto: s.auto === true };
   }
 
+  if (b.mp3Kbps !== undefined) {
+    if (!oneOf(MP3_BITRATES, b.mp3Kbps)) return { error: 'Invalid MP3 quality.' };
+    if (format === 'mp3') clip.mp3Kbps = b.mp3Kbps;
+  }
+
+  if (b.gif !== undefined) {
+    const g = b.gif as { width?: unknown; fps?: unknown } | null;
+    if (!oneOf(GIF_WIDTHS, g?.width) || !oneOf(GIF_SPEEDS, g?.fps)) {
+      return { error: 'Invalid GIF size or speed.' };
+    }
+    if (format === 'gif') clip.gif = { width: g.width, fps: g.fps };
+  }
+
+  if (b.crop !== undefined) {
+    const c = b.crop as { shape?: unknown; position?: unknown } | null;
+    if (!oneOf(CROP_SHAPES, c?.shape) || !oneOf(CROP_POSITIONS, c?.position)) {
+      return { error: 'Invalid crop.' };
+    }
+    if (format !== 'mp3') clip.crop = { shape: c.shape, position: c.position };
+  }
+
   return { clip };
 }
 
-export function buildFileName(clip: Pick<ClipRequest, 'title' | 'start' | 'end' | 'format'>) {
-  const words = clip.title
+function oneOf<T>(values: readonly T[], value: unknown): value is T {
+  return values.includes(value as T);
+}
+
+const CLIP_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+/** Validates a list of finished clip IDs. */
+export function parseClipIds(value: unknown): string[] | null {
+  if (!Array.isArray(value) || value.length === 0 || value.length > 100) return null;
+  if (!value.every((id) => typeof id === 'string' && CLIP_ID.test(id))) return null;
+  return [...new Set(value as string[])];
+}
+
+export function safeName(text: string): string {
+  const words = text
     .normalize('NFC')
     .replace(/[^\p{L}\p{N}\p{M}]+/gu, '-')
     .replace(/^-+|-+$/g, '');
   // Spread by character, because slicing the string could cut one in half.
-  const title = [...words].slice(0, 60).join('') || 'clip';
-  return `${title}_${clip.start}-${clip.end}.${clip.format}`;
+  return [...words].slice(0, 60).join('') || 'clip';
+}
+
+export function buildFileName(clip: Pick<ClipRequest, 'title' | 'start' | 'end' | 'format'>) {
+  return `${safeName(clip.title)}_${clip.start}-${clip.end}.${clip.format}`;
 }
 
 /** Header value with an ASCII fallback plus the full UTF-8 name (RFC 6266). */
@@ -123,9 +179,14 @@ export function contentDisposition(fileName: string): string {
 }
 
 /** Rough size in bytes, or null when it cannot be estimated. */
-export function estimateBytes(seconds: number, format: ClipFormat, videoKbps?: number) {
+export function estimateBytes(
+  seconds: number,
+  format: ClipFormat,
+  videoKbps?: number,
+  mp3Kbps = 256
+) {
   if (seconds <= 0) return null;
-  if (format === 'mp3') return (seconds * 256_000) / 8;
+  if (format === 'mp3') return (seconds * mp3Kbps * 1000) / 8;
   if (format === 'mp4' && videoKbps) return (seconds * (videoKbps + 128) * 1000) / 8;
   return null;
 }

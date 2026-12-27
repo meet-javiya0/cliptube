@@ -50,7 +50,7 @@ export default function VideoClipperClient() {
           </div>
         )}
 
-        <ClipJobList jobs={jobs} onRetry={retry} onRemove={remove} />
+        <ClipJobList jobs={jobs} onAdd={add} onRetry={retry} onRemove={remove} />
 
         {!video && <HowItWorks />}
       </main>

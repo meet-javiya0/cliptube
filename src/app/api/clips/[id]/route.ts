@@ -33,3 +33,8 @@ export async function DELETE(_request: NextRequest, { params }: Context) {
   await deleteClip((await params).id);
   return new Response(null, { status: 204 });
 }
+
+/** Lets the page check whether a clip still exists. */
+export async function HEAD(_request: NextRequest, { params }: Context) {
+  return new Response(null, { status: getClip((await params).id) ? 200 : 404 });
+}

@@ -4,6 +4,18 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-27
+
+### Added
+
+- Chapters: pick one, or make one clip for each.
+- Vertical (9:16) and square (1:1) crops for MP4 and GIF.
+- MP3 bitrate, and GIF width and motion.
+- Join several MP4 or MP3 clips into one file.
+- Download several clips as one ZIP file.
+- The clip list is remembered when you reload the page.
+- Browser tests that run on every pull request.
+
 ## [1.1.1] - 2026-12-27
 
 ### Added
@@ -61,7 +73,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 - First Docker image, with MP4 and MP3 clips.
 
-[Unreleased]: https://github.com/meet-javiya0/cliptube/compare/v1.1.1...HEAD
+[Unreleased]: https://github.com/meet-javiya0/cliptube/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/meet-javiya0/cliptube/releases/tag/v1.2.0
 [1.1.1]: https://github.com/meet-javiya0/cliptube/releases/tag/v1.1.1
 [1.1.0]: https://github.com/meet-javiya0/cliptube/releases/tag/v1.1.0
 [1.0.0]: https://hub.docker.com/r/meetjaviya0/cliptube

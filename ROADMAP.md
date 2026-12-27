@@ -4,7 +4,7 @@ Ideas for later, in no fixed order. None of them is promised. To work on one, op
 
 - Subtitles burned into the picture, for GIFs and for players without subtitle support
 - Save or share clip settings as a link
-- Join several clips into one file
+- Choose the order when joining clips
 - Translations of the interface
 - Keyboard control for the range slider
 
