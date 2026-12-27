@@ -1,5 +1,8 @@
 # ClipTube
 
+[![CI](https://github.com/meet-javiya0/cliptube/actions/workflows/ci.yml/badge.svg)](https://github.com/meet-javiya0/cliptube/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 A self-hosted web app to clip YouTube videos and save them as MP4, MP3 or GIF.
 
 ClipTube runs on your own computer or server. There is no hosted version, no account, no API key and no database.
@@ -82,6 +85,10 @@ Loading the video preview connects your browser to YouTube. The thumbnail comes 
 Downloading from YouTube may break its [Terms of Service](https://www.youtube.com/t/terms) and copyright law. Only clip videos that you own, that you have permission to use, or that are in the public domain. You are responsible for how you use this tool.
 
 ClipTube is not connected to or endorsed by YouTube or Google.
+
+## Contributing
+
+Bug reports, ideas and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md), and see the [roadmap](ROADMAP.md) and [changelog](CHANGELOG.md).
 
 ## Built with
 
