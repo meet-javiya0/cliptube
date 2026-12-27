@@ -1,0 +1,60 @@
+#!/usr/bin/env node
+// Stands in for yt-dlp in the browser tests: makes test videos with ffmpeg instead of using YouTube.
+const { spawnSync } = require('child_process');
+const { writeFileSync } = require('fs');
+
+const args = process.argv.slice(2);
+const after = (name) => args[args.indexOf(name) + 1];
+const id = args.at(-1).split('v=')[1];
+
+if (id === 'unavailable') {
+  console.error('ERROR: [youtube] Video unavailable');
+  process.exit(1);
+}
+
+if (args.includes('-j')) {
+  const format = (height) => ({ vcodec: 'avc1', width: (height * 16) / 9, height, tbr: height });
+  console.log(
+    JSON.stringify({
+      id,
+      title: 'Test video',
+      channel: 'Test channel',
+      duration: 600,
+      view_count: 1234,
+      upload_date: '20260102',
+      formats: [360, 720, 1080].map(format),
+      subtitles: { en: [{ name: 'English' }] },
+      chapters: [
+        { title: 'Intro', start_time: 0, end_time: 3 },
+        { title: 'Middle', start_time: 3, end_time: 7 },
+        { title: 'The rest', start_time: 7, end_time: 600 },
+      ],
+    })
+  );
+  process.exit(0);
+}
+
+const output = (ext) => after('-o').replace('%(ext)s', ext);
+
+if (args.includes('--skip-download')) {
+  const events = [{ tStartMs: 0, dDurationMs: 600000, segs: [{ utf8: 'Hello' }] }];
+  writeFileSync(output('en.json3'), JSON.stringify({ events }));
+  process.exit(0);
+}
+
+const [start, end] = after('--download-sections').slice(1).split('-').map(Number);
+// A clip that starts at 5:00 never finishes, to test cancelling.
+if (start === 300) {
+  setInterval(() => {}, 1000);
+} else {
+  const sound = ['-f', 'lavfi', '-i', `sine=frequency=440:duration=${end - start}`];
+  const picture = ['-f', 'lavfi', '-i', `testsrc2=size=640x360:rate=25:duration=${end - start}`];
+  const result = args.includes('--extract-audio')
+    ? spawnSync('ffmpeg', ['-y', ...sound, output('mp3')], { stdio: 'inherit' })
+    : spawnSync(
+        'ffmpeg',
+        ['-y', ...picture, ...sound, '-pix_fmt', 'yuv420p', '-shortest', output('mp4')],
+        { stdio: 'inherit' }
+      );
+  process.exit(result.status ?? 1);
+}

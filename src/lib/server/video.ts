@@ -1,4 +1,4 @@
-import type { Quality, SubtitleTrack, VideoInfo } from '../clip';
+import type { Chapter, Quality, SubtitleTrack, VideoInfo } from '../clip';
 import { UserError } from './errors';
 import { Limiter } from './limiter';
 import { run } from './process';
@@ -24,6 +24,7 @@ export type YtDlpInfo = {
   formats?: YtDlpFormat[];
   subtitles?: YtDlpTracks;
   automatic_captions?: YtDlpTracks;
+  chapters?: { title?: string; start_time?: number; end_time?: number }[] | null;
 };
 
 function listQualities(formats: YtDlpFormat[]): Quality[] {
@@ -56,6 +57,16 @@ function listSubtitles(info: YtDlpInfo): SubtitleTrack[] {
   return [...manual, ...auto];
 }
 
+function listChapters(info: YtDlpInfo, duration: number): Chapter[] {
+  return (info.chapters ?? [])
+    .map((chapter, i) => ({
+      title: chapter.title || `Chapter ${i + 1}`,
+      start: Math.round(chapter.start_time ?? 0),
+      end: Math.min(Math.round(chapter.end_time ?? duration), duration),
+    }))
+    .filter((chapter) => chapter.end > chapter.start);
+}
+
 export function toVideoInfo(info: YtDlpInfo): VideoInfo {
   if (info.live_status === 'is_live' || info.live_status === 'is_upcoming') {
     throw new UserError('Live and upcoming videos cannot be clipped until they have ended.', 409);
@@ -72,6 +83,7 @@ export function toVideoInfo(info: YtDlpInfo): VideoInfo {
     uploadDate: info.upload_date ?? null,
     qualities: listQualities(info.formats ?? []),
     subtitles: listSubtitles(info),
+    chapters: listChapters(info, Math.floor(info.duration)),
   };
 }
 

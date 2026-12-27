@@ -3,7 +3,7 @@ import nextTypeScript from 'eslint-config-next/typescript';
 import prettier from 'eslint-plugin-prettier/recommended';
 
 const config = [
-  { ignores: ['.next/', 'coverage/', 'next-env.d.ts'] },
+  { ignores: ['.next/', 'coverage/', 'e2e/fake-bin/', 'test-results/', 'next-env.d.ts'] },
   ...nextVitals,
   ...nextTypeScript,
   prettier,

@@ -9,9 +9,13 @@ ClipTube runs on your own computer or server. There is no hosted version, no acc
 
 ## Features
 
-- **MP4, MP3 and GIF** output, with a choice of video quality
+- **MP4, MP3 and GIF** output, with a choice of quality, bitrate, size and speed
 - **Video preview**: play the video and press "Set start here" or "Set end here"
 - **Several clips at once**: queue several parts of a video
+- **Chapters**: pick a YouTube chapter, or make one clip for each of them
+- **Vertical and square crops** for Shorts, Reels and other social media
+- **Join clips** into one file, or download them together as a ZIP
+- **Remembers your clips** when you reload the page
 - **Real progress**, and a cancel button that really stops the work
 - **Precise or fast cuts**: exact times, or a quicker cut that may start a few seconds early
 - **Subtitles**: add them to MP4 clips as a track you can turn on or off

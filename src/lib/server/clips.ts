@@ -8,7 +8,7 @@ import { json3ToSrt } from '../subtitles';
 import { isTransient, UserError } from './errors';
 import { Limiter } from './limiter';
 import { onShutdown, run } from './process';
-import { buildClipArgs, parseProgress } from './ytdlp-args';
+import { buildClipArgs, cropFilter, gifFilter, parseProgress } from './ytdlp-args';
 
 function envNumber(name: string, fallback: number): number {
   const value = Number(process.env[name]);
@@ -22,7 +22,14 @@ const MAX_STORAGE_BYTES = envNumber('MAX_STORAGE_GB', 10) * 1024 ** 3;
 const STORAGE_CHECK_MS = 2000;
 const FILE_TTL_MS = Math.min(envNumber('CLIP_TTL_MINUTES', 30) * 60_000, MAX_TIMER_MS);
 
-type StoredClip = { path: string; dir: string; fileName: string; size: number };
+type StoredClip = {
+  path: string;
+  dir: string;
+  fileName: string;
+  size: number;
+  /** Downloads and joins that are reading the file. It is only deleted when nobody is. */
+  users: number;
+};
 
 // Kept on globalThis because Next.js may load this module once per route.
 const store = globalThis as typeof globalThis & {
@@ -43,7 +50,7 @@ export const limiter = (store.__limiter ??= new Limiter(
   20
 ));
 
-type Emit = (event: ClipEvent) => void;
+export type Emit = (event: ClipEvent) => void;
 
 async function removeDir(dir: string) {
   await rm(dir, { recursive: true, force: true });
@@ -81,24 +88,50 @@ async function download(clip: ClipRequest, dir: string, signal: AbortSignal, emi
   return join(dir, `clip.${ext}`);
 }
 
-async function makeGif(
-  input: string,
-  dir: string,
+/** Runs ffmpeg and reports its position as progress. */
+export async function runFfmpeg(
+  args: string[],
+  stage: string,
   seconds: number,
   signal: AbortSignal,
   emit: Emit
 ) {
-  emit({ type: 'progress', stage: 'Creating GIF', percent: null });
-  const output = join(dir, 'final.gif');
-  const filter =
-    "fps=12,scale='min(480,iw)':-2:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse";
-  await run('ffmpeg', ['-y', '-i', input, '-an', '-vf', filter, '-loop', '0', output], {
+  emit({ type: 'progress', stage, percent: null });
+  await run('ffmpeg', ['-y', ...args], {
     signal,
     onLine: (line) => {
       const percent = parseProgress(line, seconds);
-      if (percent) emit({ type: 'progress', stage: 'Creating GIF', percent });
+      if (percent) emit({ type: 'progress', stage, percent });
     },
   });
+}
+
+async function makeGif(
+  input: string,
+  dir: string,
+  clip: ClipRequest,
+  signal: AbortSignal,
+  emit: Emit
+) {
+  const output = join(dir, 'final.gif');
+  const args = ['-i', input, '-an', '-vf', gifFilter(clip), '-loop', '0', output];
+  await runFfmpeg(args, 'Creating GIF', clip.end - clip.start, signal, emit);
+  return output;
+}
+
+async function cropVideo(
+  input: string,
+  dir: string,
+  clip: ClipRequest,
+  signal: AbortSignal,
+  emit: Emit
+) {
+  if (!clip.crop) return input;
+  const output = join(dir, 'cropped.mp4');
+  // prettier-ignore
+  const args = ['-i', input, '-vf', cropFilter(clip.crop), '-c:v', 'libx264', '-crf', '20',
+    '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'copy', output];
+  await runFfmpeg(args, 'Cropping', clip.end - clip.start, signal, emit);
   return output;
 }
 
@@ -164,8 +197,15 @@ async function usedStorage(): Promise<number> {
 const storageFull = () =>
   new UserError('The server is out of storage. Remove finished clips and try again.', 507);
 
-/** Creates a clip, stores it for a limited time and reports progress along the way. */
-export async function createClip(clip: ClipRequest, clientSignal: AbortSignal, emit: Emit) {
+type Work = (dir: string, signal: AbortSignal) => Promise<string>;
+
+/** Runs one job in its own folder and stores the resulting file for a limited time. */
+export async function runJob(
+  fileName: string,
+  clientSignal: AbortSignal,
+  emit: Emit,
+  work: Work
+): Promise<void> {
   await limiter.run(
     async () => {
       if ((await usedStorage()) >= MAX_STORAGE_BYTES) throw storageFull();
@@ -181,18 +221,16 @@ export async function createClip(clip: ClipRequest, clientSignal: AbortSignal, e
         if ((await usedStorage()) > MAX_STORAGE_BYTES) overLimit.abort(storageFull());
       }, STORAGE_CHECK_MS);
       try {
-        let path = await download(clip, dir, signal, emit);
-        if (clip.format === 'gif') {
-          path = await makeGif(path, dir, clip.end - clip.start, signal, emit);
-        } else if (clip.format === 'mp4') {
-          path = await addSubtitles(path, dir, clip, signal, emit);
-        }
+        const path = await work(dir, signal);
         const { size } = await stat(/* turbopackIgnore: true */ path);
-        signal.throwIfAborted();
+        // Keep only the finished file.
+        for (const name of await readdir(dir)) {
+          if (join(dir, name) !== path) await rm(join(dir, name), { force: true });
+        }
 
+        signal.throwIfAborted();
         const id = randomUUID();
-        const fileName = buildFileName(clip);
-        clips.set(id, { path, dir, fileName, size });
+        clips.set(id, { path, dir, fileName, size, users: 0 });
         setTimeout(() => void deleteClip(id), FILE_TTL_MS).unref();
         emit({ type: 'ready', id, fileName, size });
       } catch (err) {
@@ -207,13 +245,41 @@ export async function createClip(clip: ClipRequest, clientSignal: AbortSignal, e
   );
 }
 
+/** Downloads and processes one clip. */
+export function createClip(clip: ClipRequest, clientSignal: AbortSignal, emit: Emit) {
+  return runJob(buildFileName(clip), clientSignal, emit, async (dir, signal) => {
+    const path = await download(clip, dir, signal, emit);
+    if (clip.format === 'gif') return makeGif(path, dir, clip, signal, emit);
+    if (clip.format === 'mp3') return path;
+    const cropped = await cropVideo(path, dir, clip, signal, emit);
+    return addSubtitles(cropped, dir, clip, signal, emit);
+  });
+}
+
 export function getClip(id: string) {
   return clips.get(id);
+}
+
+/** Keeps clips on disk until `release` is called. Returns null when one of them is gone. */
+export function holdClips(ids: string[]) {
+  const files = ids.map((id) => clips.get(id)).filter((clip) => clip !== undefined);
+  if (files.length < ids.length) return null;
+  files.forEach((clip) => clip.users++);
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    for (const clip of files) {
+      clip.users--;
+      if (clip.users === 0 && ![...clips.values()].includes(clip)) void removeDir(clip.dir);
+    }
+  };
+  return { files, release };
 }
 
 export async function deleteClip(id: string) {
   const clip = clips.get(id);
   if (!clip) return;
   clips.delete(id);
-  await removeDir(clip.dir);
+  if (clip.users === 0) await removeDir(clip.dir);
 }

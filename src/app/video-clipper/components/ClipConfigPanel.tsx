@@ -1,16 +1,23 @@
 'use client';
 
-import React, { useState } from 'react';
-import { AlertTriangle, Film, ImagePlay, Music2, Scissors } from 'lucide-react';
+import React, { useId, useState } from 'react';
+import { AlertTriangle, Film, ImagePlay, ListVideo, Music2, Scissors } from 'lucide-react';
 import {
+  CROP_POSITIONS,
+  CROP_SHAPES,
+  GIF_SPEEDS,
+  GIF_WIDTHS,
   MAX_CLIP_SECONDS,
+  MP3_BITRATES,
   estimateBytes,
   validateRange,
   type ClipFormat,
   type ClipRequest,
+  type Crop,
   type VideoInfo,
 } from '@/lib/clip';
 import { formatBytes, formatClock } from '@/lib/format';
+import type { JobTask } from '../useClipJobs';
 import RangeSlider from './RangeSlider';
 import TimeInput from './TimeInput';
 import type { Range } from './VideoClipperClient';
@@ -30,7 +37,7 @@ type Props = {
   video: VideoInfo;
   range: Range;
   onRangeChange: (range: Range) => void;
-  onCreate: (request: ClipRequest) => void;
+  onCreate: (tasks: JobTask[]) => void;
 };
 
 function Stat({ name, value }: { name: string; value: string }) {
@@ -42,6 +49,42 @@ function Stat({ name, value }: { name: string; value: string }) {
   );
 }
 
+type SelectProps = {
+  name: string;
+  value: string | number | undefined;
+  options: { value: string | number; text: string }[];
+  onChange: (value: string) => void;
+  disabled?: boolean;
+  className?: string;
+};
+
+function Select({ name, value, options, onChange, disabled, className }: SelectProps) {
+  const id = useId();
+  return (
+    <div className={className}>
+      <label htmlFor={id} className={label}>
+        {name}
+      </label>
+      <select
+        id={id}
+        value={value}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.value)}
+        className={select}
+      >
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.text}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+const CROP_NAMES = { '9:16': 'Vertical (9:16)', '1:1': 'Square (1:1)' };
+const SPEED_NAMES = { 20: 'Smooth (20 fps)', 12: 'Normal (12 fps)', 8: 'Small file (8 fps)' };
+
 export default function ClipConfigPanel({ video, range, onRangeChange, onCreate }: Props) {
   const [format, setFormat] = useState<ClipFormat>('mp4');
   const [resolution, setResolution] = useState(
@@ -51,20 +94,30 @@ export default function ClipConfigPanel({ video, range, onRangeChange, onCreate 
   );
   const [precise, setPrecise] = useState(true);
   const [subtitleLang, setSubtitleLang] = useState('');
+  const [mp3Kbps, setMp3Kbps] = useState(0);
+  const [gifWidth, setGifWidth] = useState(480);
+  const [gifFps, setGifFps] = useState(12);
+  const [cropShape, setCropShape] = useState('');
+  const [cropPosition, setCropPosition] = useState<Crop['position']>('center');
 
   const { start, end } = range;
   const max = video.durationSeconds;
   const error = validateRange(start, end, format, max);
   const quality = video.qualities.find((q) => q.resolution === resolution);
   const subtitle = video.subtitles.find((s) => s.lang === subtitleLang);
-  const bytes = estimateBytes(end - start, format, quality?.kbps);
+  const shape = CROP_SHAPES.find((s) => s === cropShape);
+  const bytes = shape
+    ? null
+    : estimateBytes(end - start, format, quality?.kbps, mp3Kbps || undefined);
+  const chapter = video.chapters.findIndex((c) => c.start === start && c.end === end);
+  const chapters = video.chapters.filter((c) => !validateRange(c.start, c.end, format, max));
 
-  const handleCreate = () => {
+  const buildTask = (from: number, to: number, title: string): JobTask => {
     const request: ClipRequest = {
       videoId: video.id,
-      title: video.title,
-      start,
-      end,
+      title,
+      start: from,
+      end: to,
       format,
       precise,
     };
@@ -72,7 +125,10 @@ export default function ClipConfigPanel({ video, range, onRangeChange, onCreate 
       request.resolution = resolution;
       if (subtitle) request.subtitle = { lang: subtitle.lang, auto: subtitle.auto };
     }
-    onCreate(request);
+    if (format === 'mp3' && mp3Kbps) request.mp3Kbps = mp3Kbps;
+    if (format === 'gif') request.gif = { width: gifWidth, fps: gifFps };
+    if (format !== 'mp3' && shape) request.crop = { shape, position: cropPosition };
+    return { kind: 'clip', request };
   };
 
   return (
@@ -103,66 +159,137 @@ export default function ClipConfigPanel({ video, range, onRangeChange, onCreate 
         ))}
       </div>
 
-      {format === 'mp4' && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {video.qualities.length > 0 && (
-            <div>
-              <label htmlFor="quality" className={label}>
-                Quality
-              </label>
-              <select
-                id="quality"
-                value={resolution}
-                onChange={(e) => setResolution(Number(e.target.value))}
-                className={select}
-              >
-                {video.qualities.map((q) => (
-                  <option key={q.resolution} value={q.resolution}>
-                    {q.resolution}p
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-          <div>
-            <label htmlFor="cut" className={label}>
-              Cut
-            </label>
-            <select
-              id="cut"
-              value={precise || subtitle ? 'precise' : 'fast'}
-              disabled={!!subtitle}
-              onChange={(e) => setPrecise(e.target.value === 'precise')}
-              className={select}
-            >
-              <option value="precise">Precise (slower)</option>
-              <option value="fast">Fast (may start a few seconds early)</option>
-            </select>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        {format === 'mp4' && video.qualities.length > 0 && (
+          <Select
+            name="Quality"
+            value={resolution}
+            onChange={(value) => setResolution(Number(value))}
+            options={video.qualities.map((q) => ({
+              value: q.resolution,
+              text: `${q.resolution}p`,
+            }))}
+          />
+        )}
+        {format === 'mp4' && (
+          <Select
+            name="Cut"
+            value={precise || subtitle ? 'precise' : 'fast'}
+            disabled={!!subtitle}
+            onChange={(value) => setPrecise(value === 'precise')}
+            options={[
+              { value: 'precise', text: 'Precise (slower)' },
+              { value: 'fast', text: 'Fast (may start a few seconds early)' },
+            ]}
+          />
+        )}
+        {format === 'mp3' && (
+          <Select
+            name="Quality"
+            className="sm:col-span-2"
+            value={mp3Kbps}
+            onChange={(value) => setMp3Kbps(Number(value))}
+            options={[
+              { value: 0, text: 'Best (variable bitrate)' },
+              ...MP3_BITRATES.map((kbps) => ({ value: kbps, text: `${kbps} kbit/s` })),
+            ]}
+          />
+        )}
+        {format === 'gif' && (
+          <>
+            <Select
+              name="Width"
+              value={gifWidth}
+              onChange={(value) => setGifWidth(Number(value))}
+              options={GIF_WIDTHS.map((width) => ({ value: width, text: `${width} pixels` }))}
+            />
+            <Select
+              name="Motion"
+              value={gifFps}
+              onChange={(value) => setGifFps(Number(value))}
+              options={GIF_SPEEDS.map((fps) => ({ value: fps, text: SPEED_NAMES[fps] }))}
+            />
+          </>
+        )}
+        {format !== 'mp3' && (
+          <>
+            <Select
+              name="Shape"
+              className={shape ? '' : 'sm:col-span-2'}
+              value={cropShape}
+              onChange={setCropShape}
+              options={[
+                { value: '', text: 'Original' },
+                ...CROP_SHAPES.map((s) => ({ value: s, text: CROP_NAMES[s] })),
+              ]}
+            />
+            {shape && (
+              <Select
+                name="Keep"
+                value={cropPosition}
+                onChange={(value) => setCropPosition(value as Crop['position'])}
+                options={CROP_POSITIONS.map((position) => ({
+                  value: position,
+                  text: `The ${position} of the picture`,
+                }))}
+              />
+            )}
+          </>
+        )}
+        {format === 'mp4' && video.subtitles.length > 0 && (
+          <div className="sm:col-span-2">
+            <Select
+              name="Subtitles"
+              value={subtitleLang}
+              onChange={setSubtitleLang}
+              options={[
+                { value: '', text: 'None' },
+                ...video.subtitles.map((s) => ({ value: s.lang, text: s.name })),
+              ]}
+            />
+            {subtitle && (
+              <p className="text-xs text-muted-foreground mt-1.5">
+                Added as a track you can turn on or off. Needs a precise cut.
+              </p>
+            )}
           </div>
-          {video.subtitles.length > 0 && (
-            <div className="sm:col-span-2">
-              <label htmlFor="subtitles" className={label}>
-                Subtitles
-              </label>
-              <select
-                id="subtitles"
-                value={subtitleLang}
-                onChange={(e) => setSubtitleLang(e.target.value)}
-                className={select}
-              >
-                <option value="">None</option>
-                {video.subtitles.map((s) => (
-                  <option key={s.lang} value={s.lang}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-              {subtitle && (
-                <p className="text-xs text-muted-foreground mt-1.5">
-                  Added as a track you can turn on or off. Needs a precise cut.
-                </p>
-              )}
-            </div>
+        )}
+      </div>
+
+      {video.chapters.length > 0 && (
+        <div className="space-y-2">
+          <Select
+            name="Chapter"
+            value={chapter}
+            onChange={(value) => {
+              const chosen = video.chapters[Number(value)];
+              if (chosen) onRangeChange({ start: chosen.start, end: chosen.end });
+            }}
+            options={[
+              { value: -1, text: 'Custom time range' },
+              ...video.chapters.map((c, i) => ({
+                value: i,
+                text: `${formatClock(c.start)} ${c.title}`,
+              })),
+            ]}
+          />
+          {chapters.length > 1 && (
+            <button
+              type="button"
+              onClick={() =>
+                onCreate(
+                  chapters.map((c) =>
+                    buildTask(c.start, c.end, `${video.chapters.indexOf(c) + 1}. ${c.title}`)
+                  )
+                )
+              }
+              className="flex items-center gap-2 text-sm text-primary hover:underline"
+            >
+              <ListVideo size={15} />
+              {chapters.length === video.chapters.length
+                ? `Create one ${format.toUpperCase()} for each of the ${chapters.length} chapters`
+                : `Create one ${format.toUpperCase()} for each of the ${chapters.length} chapters that are short enough`}
+            </button>
           )}
         </div>
       )}
@@ -208,7 +335,7 @@ export default function ClipConfigPanel({ video, range, onRangeChange, onCreate 
 
       <button
         type="button"
-        onClick={handleCreate}
+        onClick={() => onCreate([buildTask(start, end, video.title)])}
         disabled={!!error}
         className="w-full flex items-center justify-center gap-2.5 py-3.5 rounded-xl bg-primary text-white font-semibold text-sm hover:bg-red-500 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
       >

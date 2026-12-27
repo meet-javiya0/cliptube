@@ -26,6 +26,11 @@ jobs:
       - run: npm run type-check
       - run: npm test
       - run: npm run build
+      - name: Install the tools for the browser tests
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          npx playwright install --with-deps chromium
+      - run: npm run test:e2e
 
   docker:
     runs-on: ubuntu-latest
