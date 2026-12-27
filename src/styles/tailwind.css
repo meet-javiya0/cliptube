@@ -1,24 +1,31 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import 'tailwindcss';
+
+@theme inline {
+  --font-sans: 'DM Sans Variable', sans-serif;
+  --color-background: hsl(var(--background));
+  --color-foreground: hsl(var(--foreground));
+  --color-card: hsl(var(--card));
+  --color-border: hsl(var(--border));
+  --color-primary: hsl(var(--primary));
+  --color-primary-foreground: hsl(var(--primary-foreground));
+  --color-muted: hsl(var(--muted));
+  --color-muted-foreground: hsl(var(--muted-foreground));
+  --color-accent: hsl(var(--accent));
+  --color-accent-foreground: hsl(var(--accent-foreground));
+}
 
 @layer base {
   :root {
     --background: 240 10% 3.9%;
     --foreground: 0 0% 98%;
     --card: 240 10% 6%;
-    --card-foreground: 0 0% 98%;
     --border: 240 6% 14%;
-    --input: 240 6% 14%;
     --primary: 0 84% 60%;
     --primary-foreground: 0 0% 98%;
     --muted: 240 6% 14%;
     --muted-foreground: 240 5% 55%;
     --accent: 240 6% 14%;
     --accent-foreground: 0 0% 98%;
-    --destructive: 0 62% 50%;
-    --ring: 0 84% 60%;
-    --radius: 0.5rem;
   }
 
   * {
@@ -28,7 +35,6 @@
   body {
     background-color: hsl(var(--background));
     color: hsl(var(--foreground));
-    font-family: 'DM Sans Variable', sans-serif;
     -webkit-font-smoothing: antialiased;
   }
 
@@ -36,6 +42,10 @@
   input[type='number']::-webkit-outer-spin-button {
     -webkit-appearance: none;
     margin: 0;
+  }
+
+  button:not(:disabled) {
+    cursor: pointer;
   }
 
   @keyframes fadeIn {

@@ -53,11 +53,14 @@ Then open [http://localhost:4028](http://localhost:4028). For development, use `
 
 All settings are optional environment variables.
 
-| Name                   | Default | Meaning                                        |
-| ---------------------- | ------- | ---------------------------------------------- |
-| `MAX_CONCURRENT_CLIPS` | `2`     | Clips made at the same time. Others wait.      |
-| `CLIP_TIMEOUT_MINUTES` | `30`    | A clip that takes longer than this is stopped. |
-| `CLIP_TTL_MINUTES`     | `30`    | How long a finished clip stays on the server.  |
+| Name                   | Default | Meaning                                                            |
+| ---------------------- | ------- | ------------------------------------------------------------------ |
+| `CLIPTUBE_PASSWORD`    | none    | Ask for this password. Any user name works.                        |
+| `ALLOWED_HOSTS`        | none    | Extra host names ClipTube may be opened with, separated by commas. |
+| `MAX_CONCURRENT_CLIPS` | `2`     | Clips made at the same time. Others wait.                          |
+| `MAX_STORAGE_GB`       | `10`    | Disk space clips may use. New clips are refused when it is full.   |
+| `CLIP_TIMEOUT_MINUTES` | `30`    | A clip that takes longer than this is stopped.                     |
+| `CLIP_TTL_MINUTES`     | `30`    | How long a finished clip stays on the server.                      |
 
 Clips can be up to 60 minutes long, and GIFs up to 30 seconds.
 
@@ -76,7 +79,11 @@ Then run the `docker run` command from the quick start again.
 
 ## Security
 
-ClipTube has no login. Keep it on your own computer or a private network, and do not open it to the internet.
+ClipTube is made for your own computer or a private network. Do not open it to the internet.
+
+- **Password:** set `CLIPTUBE_PASSWORD` if other people are on your network. The password is only encrypted in transit behind a reverse proxy with HTTPS.
+- **Host names:** ClipTube answers on `localhost` and IP addresses. To use a name such as `clips.home`, add it to `ALLOWED_HOSTS`. This stops websites from reaching ClipTube through your browser.
+- **Docker image:** the build checks yt-dlp's signature before installing it.
 
 Loading the video preview connects your browser to YouTube. The thumbnail comes from YouTube's image server.
 

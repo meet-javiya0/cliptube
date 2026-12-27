@@ -1,5 +1,6 @@
 import type { Quality, SubtitleTrack, VideoInfo } from '../clip';
 import { UserError } from './errors';
+import { Limiter } from './limiter';
 import { run } from './process';
 
 type YtDlpFormat = {
@@ -74,7 +75,38 @@ export function toVideoInfo(info: YtDlpInfo): VideoInfo {
   };
 }
 
-export async function fetchVideoInfo(videoId: string, signal: AbortSignal): Promise<VideoInfo> {
+const CACHE_MS = 10 * 60_000;
+const CACHE_SIZE = 100;
+
+type Cached = { info: VideoInfo; expires: number };
+const store = globalThis as typeof globalThis & {
+  __videoCache?: Map<string, Cached>;
+  __videoLimiter?: Limiter;
+};
+const cache = (store.__videoCache ??= new Map());
+const limiter = (store.__videoLimiter ??= new Limiter(2, 10));
+
+function getCached(videoId: string): VideoInfo | undefined {
+  const entry = cache.get(videoId);
+  return entry && entry.expires > Date.now() ? entry.info : undefined;
+}
+
+export async function getVideoInfo(videoId: string, signal: AbortSignal): Promise<VideoInfo> {
+  const cached = getCached(videoId);
+  if (cached) return cached;
+  return limiter.run(async () => {
+    // Another request may have loaded the same video while this one was waiting.
+    const loaded = getCached(videoId);
+    if (loaded) return loaded;
+    const info = await fetchVideoInfo(videoId, signal);
+    cache.delete(videoId);
+    cache.set(videoId, { info, expires: Date.now() + CACHE_MS });
+    if (cache.size > CACHE_SIZE) cache.delete(cache.keys().next().value!);
+    return info;
+  }, signal);
+}
+
+async function fetchVideoInfo(videoId: string, signal: AbortSignal): Promise<VideoInfo> {
   const stdout = await run(
     'yt-dlp',
     ['-j', '--no-playlist', '--', `https://www.youtube.com/watch?v=${videoId}`],

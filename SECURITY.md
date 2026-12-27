@@ -12,4 +12,4 @@ ClipTube is maintained by volunteers, so replies can take a few days. We will te
 
 ## What to know when you host it
 
-ClipTube has no login and no rate limit per user. It is made for your own computer or a private network. Being able to use an instance that someone opened to the internet is not a vulnerability in ClipTube.
+ClipTube has an optional shared password, but no user accounts and no rate limit per user. It is made for your own computer or a private network. Being able to use an instance that someone opened to the internet is not a vulnerability in ClipTube.

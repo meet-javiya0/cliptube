@@ -40,7 +40,7 @@ export default function TimeInput({ label, totalSeconds, maxSeconds, onChange }:
               value={String(parts[unit]).padStart(2, '0')}
               onChange={(e) => handleChange(unit, e.target.value)}
               onFocus={(e) => e.target.select()}
-              className="w-8 bg-transparent text-center text-foreground text-sm font-medium tabular-nums outline-none"
+              className="w-8 bg-transparent text-center text-foreground text-sm font-medium tabular-nums outline-hidden"
               aria-label={`${label} ${unit}`}
             />
           </React.Fragment>

@@ -15,8 +15,8 @@
     "dev": "next dev -H 127.0.0.1 -p 4028",
     "build": "next build",
     "start": "next start -H 127.0.0.1 -p 4028",
-    "lint": "eslint src --ext .ts,.tsx",
-    "lint:fix": "eslint src --ext .ts,.tsx --fix",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
     "format": "prettier --write \"src/**/*.{ts,tsx,css,md,json}\"",
     "test": "vitest run",
     "type-check": "tsc --noEmit"
@@ -24,25 +24,25 @@
   "dependencies": {
     "@fontsource-variable/dm-sans": "^6.0.0",
     "lucide-react": "^1.96.0",
-    "next": "^15.5.31",
+    "next": "^16.5.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "sonner": "^1.7.4"
+    "sonner": "^2.0.8"
   },
   "devDependencies": {
+    "@tailwindcss/postcss": "^4.3.5",
     "@types/node": "^22.20.8",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@typescript-eslint/eslint-plugin": "^8.77.0",
     "@typescript-eslint/parser": "^8.77.0",
-    "autoprefixer": "^10.7.1",
-    "eslint": "^8.57.1",
-    "eslint-config-next": "^15.5.31",
+    "eslint": "^9.39.5",
+    "eslint-config-next": "^16.5.3",
     "eslint-config-prettier": "^10.2.0",
     "eslint-plugin-prettier": "^5.5.7",
     "postcss": "^8.5.35",
     "prettier": "^3.10.3",
-    "tailwindcss": "^3.4.19",
+    "tailwindcss": "^4.3.5",
     "typescript": "^5.9.3",
     "vitest": "^5.1.2"
   },

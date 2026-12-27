@@ -74,7 +74,7 @@ export default function UrlInputSection({ onVideoLoaded }: Props) {
               if (error) setError('');
             }}
             placeholder="https://www.youtube.com/watch?v=..."
-            className="flex-1 bg-transparent text-[hsl(var(--foreground))] placeholder-[hsl(var(--muted-foreground))] text-[15px] py-3 outline-none min-w-0"
+            className="flex-1 bg-transparent text-[hsl(var(--foreground))] placeholder-[hsl(var(--muted-foreground))] text-[15px] py-3 outline-hidden min-w-0"
             disabled={loading}
             autoComplete="off"
             spellCheck={false}
