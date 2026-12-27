@@ -1,0 +1,62 @@
+name: Publish Docker image
+
+on:
+  push:
+    tags: ['v*']
+  schedule:
+    # Rebuild the newest release every month, so the image gets a current yt-dlp.
+    - cron: '0 4 1 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: publish
+
+env:
+  IMAGE: meetjaviya0/cliptube
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check for the Docker Hub token
+        id: token
+        env:
+          TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [ -n "$TOKEN" ]; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Nothing was published. Add the DOCKERHUB_TOKEN secret; see docs/RELEASING.md."
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.token.outputs.found
+        with:
+          fetch-depth: 0
+      - name: Check out the newest release
+        id: version
+        if: steps.token.outputs.found
+        run: |
+          tag=$(git tag --list 'v*' --sort=-version:refname | head -n 1)
+          git checkout --quiet "$tag"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        if: steps.token.outputs.found
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.token.outputs.found
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: steps.token.outputs.found
+        with:
+          username: meetjaviya0
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        if: steps.token.outputs.found
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          no-cache: true
+          tags: |
+            ${{ env.IMAGE }}:${{ steps.version.outputs.version }}
+            ${{ env.IMAGE }}:latest

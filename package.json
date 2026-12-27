@@ -1,6 +1,6 @@
 {
   "name": "cliptube",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Self-hosted web app to clip YouTube videos and download them as MP4, MP3 or GIF.",
   "license": "MIT",
   "private": true,
