@@ -1,58 +1,92 @@
 # ClipTube
 
-A lightweight, stateless web application to clip and download segments from YouTube videos.
+A self-hosted web app to clip YouTube videos and save them as MP4, MP3 or GIF.
+
+ClipTube runs on your own computer or server. There is no hosted version, no account, no API key and no database.
 
 ## Features
 
-- **Fully Independent**: No YouTube Data API keys or Google Cloud setup required. All metadata is fetched using `yt-dlp`.
-- **Stateless Architecture**: No databases required. All processing is done on-the-fly.
-- **High-Quality Clipping**: Download exact segments in MP4 (video) or MP3 (audio) formats.
-- **Secure & Private**: No user data is stored; files are processed temporarily and immediately delivered.
-- **Powered by yt-dlp**: Reliable and fast metadata extraction and media fetching.
+- **MP4, MP3 and GIF** output, with a choice of video quality
+- **Video preview**: play the video and press "Set start here" or "Set end here"
+- **Several clips at once**: queue several parts of a video
+- **Real progress**, and a cancel button that really stops the work
+- **Precise or fast cuts**: exact times, or a quicker cut that may start a few seconds early
+- **Subtitles**: add them to MP4 clips as a track you can turn on or off
+- **Timestamp links**: `?t=90` in a link sets the start time. Watch, `youtu.be`, Shorts, live and embed links all work
 
-## Tech Stack
-
-- **Frontend**: Next.js 15, React 19, Tailwind CSS
-- **Backend**: Next.js API Routes (Node.js)
-- **Media Engine**: [yt-dlp](https://github.com/yt-dlp/yt-dlp) & FFmpeg
-
-## Getting Started
-
-### Prerequisites
-
-- Node.js 20+
-- FFmpeg installed on your system
-- yt-dlp installed on your system
-
-### Installation
-
-1. Clone the repository
-2. Install dependencies:
-   ```bash
-   npm install
-   ```
-3. Run the development server:
-   ```bash
-   npm run dev
-   ```
-   Open [http://localhost:3000](http://localhost:3000) in your browser.
-
-## Production Deployment
-
-This project is optimized for containerized environments.
-
-### Docker
-
-Build and run using the optimized multi-stage Dockerfile:
+## Quick start with Docker
 
 ```bash
-docker-compose up -d --build
+docker run -d --init --name cliptube -p 127.0.0.1:3000:4028 meetjaviya0/cliptube:latest
 ```
 
-The application will be available at [http://localhost:3000](http://localhost:3000).
+Then open [http://localhost:3000](http://localhost:3000).
 
-The Docker image uses Next.js **Standalone mode** for a minimal production footprint.
+Or build it from the source code:
+
+```bash
+git clone https://github.com/meet-javiya0/cliptube.git
+cd cliptube
+docker compose up -d --build
+```
+
+## Run without Docker
+
+You need:
+
+- Node.js 22 or newer
+- [FFmpeg](https://ffmpeg.org/)
+- A recent [yt-dlp](https://github.com/yt-dlp/yt-dlp), with a [JavaScript runtime](https://github.com/yt-dlp/yt-dlp/wiki/EJS) it can use, such as Deno
+
+```bash
+npm install
+npm run build
+npm start
+```
+
+Then open [http://localhost:4028](http://localhost:4028). For development, use `npm run dev` instead. Both only accept connections from your own computer; to open ClipTube to your network, run `npx next start -p 4028`.
+
+## Settings
+
+All settings are optional environment variables.
+
+| Name                   | Default | Meaning                                        |
+| ---------------------- | ------- | ---------------------------------------------- |
+| `MAX_CONCURRENT_CLIPS` | `2`     | Clips made at the same time. Others wait.      |
+| `CLIP_TIMEOUT_MINUTES` | `30`    | A clip that takes longer than this is stopped. |
+| `CLIP_TTL_MINUTES`     | `30`    | How long a finished clip stays on the server.  |
+
+Clips can be up to 60 minutes long, and GIFs up to 30 seconds.
+
+## Troubleshooting
+
+**"YouTube refused the download" or "Could not load this video".** YouTube changes often, and an old yt-dlp stops working. Update yt-dlp, or get a new image:
+
+```bash
+docker pull meetjaviya0/cliptube:latest
+docker rm -f cliptube
+```
+
+Then run the `docker run` command from the quick start again.
+
+**Clips are slow.** A precise cut re-encodes the video, which takes long at 1440p and 4K. Choose a lower quality or a fast cut.
+
+## Security
+
+ClipTube has no login. Keep it on your own computer or a private network, and do not open it to the internet.
+
+Loading the video preview connects your browser to YouTube. The thumbnail comes from YouTube's image server.
+
+## Legal
+
+Downloading from YouTube may break its [Terms of Service](https://www.youtube.com/t/terms) and copyright law. Only clip videos that you own, that you have permission to use, or that are in the public domain. You are responsible for how you use this tool.
+
+ClipTube is not connected to or endorsed by YouTube or Google.
+
+## Built with
+
+Next.js, React, Tailwind CSS, [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [FFmpeg](https://ffmpeg.org/).
 
 ## License
 
-MIT
+[MIT](LICENSE)

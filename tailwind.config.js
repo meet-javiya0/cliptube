@@ -1,23 +1,18 @@
+const color = (name) => `hsl(var(--${name}) / <alpha-value>)`;
+
+/** @type {import('tailwindcss').Config} */
 module.exports = {
-  /** @type {import('tailwindcss').Config} */
-  content: [
-    './src/pages/**/*.{js,ts,jsx,tsx,mdx}',
-    './src/components/**/*.{js,ts,jsx,tsx,mdx}',
-    './src/app/**/*.{js,ts,jsx,tsx,mdx}',
-  ],
+  content: ['./src/**/*.{ts,tsx}'],
   theme: {
     extend: {
       colors: {
-        primary: {
-          light: '#4da6ff',
-          DEFAULT: '#0078ff',
-          dark: '#0057b8',
-        },
-        secondary: {
-          light: '#f8f9fa',
-          DEFAULT: '#e9ecef',
-          dark: '#dee2e6',
-        },
+        background: color('background'),
+        foreground: color('foreground'),
+        card: color('card'),
+        border: color('border'),
+        primary: { DEFAULT: color('primary'), foreground: color('primary-foreground') },
+        muted: { DEFAULT: color('muted'), foreground: color('muted-foreground') },
+        accent: { DEFAULT: color('accent'), foreground: color('accent-foreground') },
       },
     },
   },

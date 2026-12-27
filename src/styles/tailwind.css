@@ -2,8 +2,6 @@
 @tailwind components;
 @tailwind utilities;
 
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&display=swap');
-
 @layer base {
   :root {
     --background: 240 10% 3.9%;
@@ -30,7 +28,7 @@
   body {
     background-color: hsl(var(--background));
     color: hsl(var(--foreground));
-    font-family: 'DM Sans', sans-serif;
+    font-family: 'DM Sans Variable', sans-serif;
     -webkit-font-smoothing: antialiased;
   }
 
@@ -38,55 +36,6 @@
   input[type='number']::-webkit-outer-spin-button {
     -webkit-appearance: none;
     margin: 0;
-  }
-
-  input[type='range'] {
-    -webkit-appearance: none;
-    appearance: none;
-    background: transparent;
-    cursor: pointer;
-  }
-
-  input[type='range']::-webkit-slider-track {
-    background: hsl(var(--border));
-    height: 4px;
-    border-radius: 2px;
-  }
-
-  input[type='range']::-webkit-slider-thumb {
-    -webkit-appearance: none;
-    appearance: none;
-    background: hsl(var(--primary));
-    height: 16px;
-    width: 16px;
-    border-radius: 50%;
-    margin-top: -6px;
-    box-shadow: 0 0 0 3px hsla(var(--primary), 0.25);
-    transition: box-shadow 150ms ease;
-  }
-
-  input[type='range']::-webkit-slider-thumb:hover {
-    box-shadow: 0 0 0 5px hsla(var(--primary), 0.35);
-  }
-
-  input[type='range']::-moz-range-track {
-    background: hsl(var(--border));
-    height: 4px;
-    border-radius: 2px;
-  }
-
-  input[type='range']::-moz-range-thumb {
-    background: hsl(var(--primary));
-    height: 16px;
-    width: 16px;
-    border-radius: 50%;
-    border: none;
-    box-shadow: 0 0 0 3px hsla(var(--primary), 0.25);
-  }
-
-  @keyframes shimmer {
-    0% { background-position: -200% 0; }
-    100% { background-position: 200% 0; }
   }
 
   @keyframes fadeIn {
@@ -99,47 +48,11 @@
     to { opacity: 1; transform: translateY(0); }
   }
 
-  @keyframes pulse-ring {
-    0% { box-shadow: 0 0 0 0 hsla(var(--primary), 0.4); }
-    70% { box-shadow: 0 0 0 8px hsla(var(--primary), 0); }
-    100% { box-shadow: 0 0 0 0 hsla(var(--primary), 0); }
-  }
-
   .animate-fade-in {
     animation: fadeIn 0.3s ease forwards;
   }
 
   .animate-slide-up {
     animation: slideUp 0.35s ease forwards;
-  }
-
-  .shimmer {
-    background: linear-gradient(
-      90deg,
-      hsl(var(--muted)) 0%,
-      hsl(240 6% 20%) 50%,
-      hsl(var(--muted)) 100%
-    );
-    background-size: 200% 100%;
-    animation: shimmer 1.5s infinite;
-  }
-
-  .pulse-ring {
-    animation: pulse-ring 2s ease infinite;
-  }
-}
-
-@layer utilities {
-  .tabular-nums {
-    font-variant-numeric: tabular-nums;
-  }
-
-  .scrollbar-hide {
-    -ms-overflow-style: none;
-    scrollbar-width: none;
-  }
-
-  .scrollbar-hide::-webkit-scrollbar {
-    display: none;
   }
 }

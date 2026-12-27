@@ -14,8 +14,14 @@ export default function AppHeader() {
             ClipTube
           </span>
         </div>
-        <nav className="flex items-center gap-1">
-        </nav>
+        <a
+          href="https://github.com/meet-javiya0/cliptube"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-sm text-muted-foreground hover:text-foreground transition-colors"
+        >
+          GitHub
+        </a>
       </div>
     </header>
   );
