@@ -7,6 +7,10 @@ A self-hosted web app to clip YouTube videos and save them as MP4, MP3 or GIF.
 
 ClipTube runs on your own computer or server. There is no hosted version, no account, no API key and no database.
 
+![ClipTube making an MP4 and a vertical GIF from a YouTube video](docs/images/demo.gif)
+
+<sub>Demo at double speed. Video: [Big Buck Bunny](https://peach.blender.org/), © Blender Foundation, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).</sub>
+
 ## Features
 
 - **MP4, MP3 and GIF** output, with a choice of quality, bitrate, size and speed
