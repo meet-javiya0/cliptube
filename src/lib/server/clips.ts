@@ -1,0 +1,190 @@
+import { randomUUID } from 'crypto';
+import { rmSync } from 'fs';
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'fs/promises';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import { buildFileName, type ClipEvent, type ClipRequest } from '../clip';
+import { json3ToSrt } from '../subtitles';
+import { isTransient, UserError } from './errors';
+import { Limiter } from './limiter';
+import { onShutdown, run } from './process';
+import { buildClipArgs, parseProgress } from './ytdlp-args';
+
+function envNumber(name: string, fallback: number): number {
+  const value = Number(process.env[name]);
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+const ATTEMPTS = 3;
+const MAX_TIMER_MS = 2 ** 31 - 1; // Longer timers fire immediately.
+const JOB_TIMEOUT_MS = Math.min(envNumber('CLIP_TIMEOUT_MINUTES', 30) * 60_000, MAX_TIMER_MS);
+const FILE_TTL_MS = Math.min(envNumber('CLIP_TTL_MINUTES', 30) * 60_000, MAX_TIMER_MS);
+
+type StoredClip = { path: string; dir: string; fileName: string; size: number };
+
+// Kept on globalThis because Next.js may load this module once per route.
+const store = globalThis as typeof globalThis & {
+  __clips?: Map<string, StoredClip>;
+  __clipDirs?: Set<string>;
+  __limiter?: Limiter;
+};
+const clips = (store.__clips ??= new Map());
+if (!store.__clipDirs) {
+  const dirs = (store.__clipDirs = new Set());
+  onShutdown(() => {
+    for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+  });
+}
+const clipDirs = store.__clipDirs;
+export const limiter = (store.__limiter ??= new Limiter(
+  Math.ceil(envNumber('MAX_CONCURRENT_CLIPS', 2)),
+  20
+));
+
+type Emit = (event: ClipEvent) => void;
+
+async function removeDir(dir: string) {
+  await rm(dir, { recursive: true, force: true });
+  clipDirs.delete(dir);
+}
+
+async function download(clip: ClipRequest, dir: string, signal: AbortSignal, emit: Emit) {
+  const seconds = clip.end - clip.start;
+  for (let attempt = 1; ; attempt++) {
+    emit({ type: 'progress', stage: 'Contacting YouTube', percent: null });
+    try {
+      let last = -1;
+      await run('yt-dlp', buildClipArgs(clip, dir), {
+        signal,
+        onLine: (line) => {
+          const percent = parseProgress(line, seconds);
+          if (percent !== null && percent !== last) {
+            last = percent;
+            emit({ type: 'progress', stage: 'Downloading and cutting', percent });
+          } else if (line.startsWith('[ExtractAudio]')) {
+            emit({ type: 'progress', stage: 'Converting to MP3', percent: null });
+          }
+        },
+      });
+      break;
+    } catch (err) {
+      if (signal.aborted || attempt >= ATTEMPTS || !isTransient(err)) throw err;
+      console.warn(`[clip] attempt ${attempt} failed, retrying`);
+      await Promise.all(
+        (await readdir(dir)).map((name) => rm(join(dir, name), { force: true, recursive: true }))
+      );
+    }
+  }
+  const ext = clip.format === 'mp3' ? 'mp3' : 'mp4';
+  return join(dir, `clip.${ext}`);
+}
+
+async function makeGif(
+  input: string,
+  dir: string,
+  seconds: number,
+  signal: AbortSignal,
+  emit: Emit
+) {
+  emit({ type: 'progress', stage: 'Creating GIF', percent: null });
+  const output = join(dir, 'final.gif');
+  const filter =
+    "fps=12,scale='min(480,iw)':-2:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse";
+  await run('ffmpeg', ['-y', '-i', input, '-an', '-vf', filter, '-loop', '0', output], {
+    signal,
+    onLine: (line) => {
+      const percent = parseProgress(line, seconds);
+      if (percent) emit({ type: 'progress', stage: 'Creating GIF', percent });
+    },
+  });
+  return output;
+}
+
+async function addSubtitles(
+  input: string,
+  dir: string,
+  clip: ClipRequest,
+  signal: AbortSignal,
+  emit: Emit
+) {
+  if (!clip.subtitle) return input;
+  emit({ type: 'progress', stage: 'Adding subtitles', percent: null });
+  await run(
+    'yt-dlp',
+    [
+      '--skip-download',
+      '--no-playlist',
+      clip.subtitle.auto ? '--write-auto-subs' : '--write-subs',
+      '--sub-langs',
+      `^${clip.subtitle.lang}$`,
+      '--sub-format',
+      'json3',
+      '-o',
+      join(dir, 'subs.%(ext)s'),
+      '--',
+      `https://www.youtube.com/watch?v=${clip.videoId}`,
+    ],
+    { signal }
+  );
+  const source = (await readdir(dir)).find((name) => name.endsWith('.json3'));
+  if (!source) throw new UserError('The subtitles could not be downloaded.', 502);
+
+  const captions = await readFile(join(dir, source), 'utf8');
+  const srt = json3ToSrt(captions, clip.start, clip.end, clip.subtitle.auto);
+  if (!srt) return input; // Nobody speaks during this clip.
+
+  const srtPath = join(dir, 'subs.srt');
+  const output = join(dir, 'final.mp4');
+  await writeFile(srtPath, srt);
+  await run(
+    'ffmpeg',
+    // prettier-ignore
+    ['-y', '-i', input, '-i', srtPath, '-map', '0:v', '-map', '0:a?', '-map', '1:0', '-c', 'copy',
+      '-c:s', 'mov_text', '-disposition:s:0', 'default', output],
+    { signal }
+  );
+  return output;
+}
+
+/** Creates a clip, stores it for a limited time and reports progress along the way. */
+export async function createClip(clip: ClipRequest, clientSignal: AbortSignal, emit: Emit) {
+  await limiter.run(
+    async () => {
+      const signal = AbortSignal.any([clientSignal, AbortSignal.timeout(JOB_TIMEOUT_MS)]);
+      const dir = await mkdtemp(join(tmpdir(), 'cliptube-'));
+      clipDirs.add(dir);
+      try {
+        let path = await download(clip, dir, signal, emit);
+        if (clip.format === 'gif') {
+          path = await makeGif(path, dir, clip.end - clip.start, signal, emit);
+        } else if (clip.format === 'mp4') {
+          path = await addSubtitles(path, dir, clip, signal, emit);
+        }
+        const { size } = await stat(path);
+        signal.throwIfAborted();
+
+        const id = randomUUID();
+        const fileName = buildFileName(clip);
+        clips.set(id, { path, dir, fileName, size });
+        setTimeout(() => void deleteClip(id), FILE_TTL_MS).unref();
+        emit({ type: 'ready', id, fileName, size });
+      } catch (err) {
+        await removeDir(dir);
+        throw err;
+      }
+    },
+    clientSignal,
+    () => emit({ type: 'queued' })
+  );
+}
+
+export function getClip(id: string) {
+  return clips.get(id);
+}
+
+export async function deleteClip(id: string) {
+  const clip = clips.get(id);
+  if (!clip) return;
+  clips.delete(id);
+  await removeDir(clip.dir);
+}

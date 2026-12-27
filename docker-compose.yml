@@ -1,11 +1,9 @@
-version: '3.8'
-
 services:
   cliptube:
+    image: meetjaviya0/cliptube:latest
     build: .
+    init: true
     ports:
-      - "3000:4028"
+      # Only reachable from this computer. Use "3000:4028" to open it to your network.
+      - '127.0.0.1:3000:4028'
     restart: unless-stopped
-    environment:
-      - NODE_ENV=production
-      - PORT=4028

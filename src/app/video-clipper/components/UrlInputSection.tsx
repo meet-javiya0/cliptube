@@ -1,102 +1,12 @@
 'use client';
 
-import React, { useState, useRef } from 'react';
-import { toast } from 'sonner';
-import { Link2, X, ArrowRight, AlertCircle, Loader2, Key, ChevronDown, ChevronUp } from 'lucide-react';
-import { VideoMeta } from './VideoClipperClient';
-
-function extractVideoId(url: string): string | null {
-  try {
-    const u = new URL(url.trim());
-    if (u.hostname === 'youtu.be') return u.pathname.slice(1).split('?')[0];
-    if (u.hostname.includes('youtube.com')) {
-      const v = u.searchParams.get('v');
-      if (v) return v;
-      const embed = u.pathname.match(/\/embed\/([^/?]+)/);
-      if (embed) return embed[1];
-      const shorts = u.pathname.match(/\/shorts\/([^/?]+)/);
-      if (shorts) return shorts[1];
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function formatViewCount(count: string): string {
-  const n = parseInt(count, 10);
-  if (isNaN(n)) return count;
-  if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(1)}B views`;
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M views`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K views`;
-  return `${n} views`;
-}
-
-function formatPublishedAt(iso: string): string {
-  try {
-    return new Date(iso).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
-  } catch {
-    return iso;
-  }
-}
-
-function parseDuration(iso8601: string): number {
-  const match = iso8601.match(/PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/);
-  if (!match) return 0;
-  const h = parseInt(match[1] || '0', 10);
-  const m = parseInt(match[2] || '0', 10);
-  const s = parseInt(match[3] || '0', 10);
-  return h * 3600 + m * 60 + s;
-}
-
-async function fetchVideoMeta(videoId: string): Promise<VideoMeta> {
-  // Step 1: Always fetch basic info via oEmbed for quick initial data (optional but good for fallback)
-  const oembedUrl = `https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${videoId}&format=json`;
-  const oembedRes = await fetch(oembedUrl);
-  
-  let oembedData = { title: 'Unknown Title', author_name: 'Unknown Channel' };
-  if (oembedRes.ok) {
-    oembedData = await oembedRes.json();
-  }
-
-  const title: string = oembedData.title || 'Unknown Title';
-  const channel: string = oembedData.author_name || 'Unknown Channel';
-  const thumbnail = `https://img.youtube.com/vi/${videoId}/maxresdefault.jpg`;
-
-  // Step 2: Fetch full metadata from our internal API (using yt-dlp)
-  const dataRes = await fetch(`/api/youtube-meta?videoId=${videoId}`);
-
-  if (dataRes.ok) {
-    const data = await dataRes.json();
-    if (data.items && data.items.length > 0) {
-      const item = data.items[0];
-      const snippet = item.snippet || {};
-      const contentDetails = item.contentDetails || {};
-      const statistics = item.statistics || {};
-
-      return {
-        id: videoId,
-        title: snippet.title || title,
-        channel: snippet.channelTitle || channel,
-        durationSeconds: parseDuration(contentDetails.duration || ''),
-        thumbnail: snippet.thumbnails?.maxres?.url || snippet.thumbnails?.high?.url || thumbnail,
-        viewCount: formatViewCount(statistics.viewCount || '0'),
-        publishedAt: formatPublishedAt(snippet.publishedAt || ''),
-      };
-    } else if (data.error) {
-      throw new Error(data.error);
-    } else {
-      throw new Error('Video metadata not found.');
-    }
-  } else {
-    const errData = await dataRes.json().catch(() => ({}));
-    const msg = errData?.error?.message || errData?.error || 'Failed to fetch video metadata.';
-    throw new Error(msg);
-  }
-}
+import React, { useRef, useState } from 'react';
+import { AlertCircle, ArrowRight, Link2, Loader2, X } from 'lucide-react';
+import type { VideoInfo } from '@/lib/clip';
+import { parseYouTubeUrl } from '@/lib/youtube';
 
 type Props = {
-  onVideoLoaded: (meta: VideoMeta) => void;
+  onVideoLoaded: (video: VideoInfo, startSeconds: number) => void;
 };
 
 export default function UrlInputSection({ onVideoLoaded }: Props) {
@@ -113,35 +23,22 @@ export default function UrlInputSection({ onVideoLoaded }: Props) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const target = parseYouTubeUrl(url);
+    if (!target) {
+      setError("That doesn't look like a YouTube video link. Try youtube.com/watch?v=...");
+      return;
+    }
     setError('');
-    const trimmed = url.trim();
-    if (!trimmed) {
-      setError('Please paste a YouTube URL to continue.');
-      return;
-    }
-    const videoId = extractVideoId(trimmed);
-    if (!videoId) {
-      setError("That doesn't look like a valid YouTube URL. Try a link like youtube.com/watch?v=... or youtu.be/...");
-      return;
-    }
     setLoading(true);
     try {
-      const meta = await fetchVideoMeta(videoId);
-      toast.success('Video loaded', { description: meta.title.slice(0, 60) + (meta.title.length > 60 ? '…' : '') });
-      onVideoLoaded(meta);
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to load video. Please try again.';
-      setError(msg);
-      toast.error('Failed to load video', { description: msg });
+      const response = await fetch(`/api/video?id=${target.videoId}`);
+      const body = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(body?.error ?? 'Could not load this video.');
+      onVideoLoaded(body as VideoInfo, target.startSeconds);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not load this video.');
     } finally {
       setLoading(false);
-    }
-  };
-
-  const handlePaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
-    const pasted = e.clipboardData.getData('text');
-    if (pasted && extractVideoId(pasted)) {
-      setError('');
     }
   };
 
@@ -152,7 +49,8 @@ export default function UrlInputSection({ onVideoLoaded }: Props) {
           Clip any YouTube video
         </h1>
         <p className="text-[hsl(var(--muted-foreground))] text-base sm:text-lg max-w-xl mx-auto">
-          Paste a URL, set your start and end time, then download the exact segment as MP4 or MP3.
+          Paste a URL, set your start and end time, then download the exact segment as MP4, MP3 or
+          GIF.
         </p>
       </div>
 
@@ -167,13 +65,14 @@ export default function UrlInputSection({ onVideoLoaded }: Props) {
           <Link2 size={18} className="text-[hsl(var(--muted-foreground))] shrink-0" />
           <input
             ref={inputRef}
-            type="url"
+            type="text"
+            inputMode="url"
+            aria-label="YouTube URL"
             value={url}
             onChange={(e) => {
               setUrl(e.target.value);
               if (error) setError('');
             }}
-            onPaste={handlePaste}
             placeholder="https://www.youtube.com/watch?v=..."
             className="flex-1 bg-transparent text-[hsl(var(--foreground))] placeholder-[hsl(var(--muted-foreground))] text-[15px] py-3 outline-none min-w-0"
             disabled={loading}
@@ -210,14 +109,14 @@ export default function UrlInputSection({ onVideoLoaded }: Props) {
         </div>
 
         {error && (
-          <div className="flex items-start gap-2 mt-2.5 px-1 animate-fade-in">
+          <div role="alert" className="flex items-start gap-2 mt-2.5 px-1 animate-fade-in">
             <AlertCircle size={14} className="text-red-400 shrink-0 mt-0.5" />
             <p className="text-red-400 text-sm">{error}</p>
           </div>
         )}
 
         <p className="text-center text-xs text-[hsl(var(--muted-foreground))] mt-3">
-          Supports youtube.com/watch, youtu.be, YouTube Shorts, and embed links
+          Supports watch, youtu.be, Shorts, live and embed links, including ?t= timestamps
         </p>
       </form>
     </div>

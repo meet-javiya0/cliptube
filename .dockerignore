@@ -1,10 +1,12 @@
 node_modules
 .next
 .git
-.env
-.env.local
+.github
+.env*
 .DS_Store
-README.md
+coverage
+docs
+tests
+*.md
 Dockerfile
 docker-compose.yml
-bin/yt-dlp
