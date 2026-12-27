@@ -25,16 +25,23 @@ git switch main && git pull --ff-only
 git tag -a "v$VERSION" -m "v$VERSION"
 git push origin "v$VERSION"
 gh release create "v$VERSION" --title "v$VERSION" --notes "See CHANGELOG.md"
-docker build --pull --no-cache -t "meetjaviya0/cliptube:$VERSION" -t meetjaviya0/cliptube:latest .
-docker push "meetjaviya0/cliptube:$VERSION"
-docker push meetjaviya0/cliptube:latest
 ```
+
+The tag starts the "Publish Docker image" workflow. It builds the image for Intel/AMD and ARM computers, and uploads it as `latest` and with the version number.
 
 ## Afterwards
 
+- [ ] The "Publish Docker image" workflow passed, without a warning about a missing token
 - [ ] `docker run` with the new image works
 - [ ] Issues fixed by the release are closed
 
 ## Between releases
 
-YouTube changes often and old versions of yt-dlp stop working. Rebuild and push the image about once a month, even when the code did not change.
+YouTube changes often and old versions of yt-dlp stop working. The same workflow rebuilds the newest release on the first day of every month. To do it sooner, run it by hand on the Actions page.
+
+## One-time setup
+
+The workflow needs permission to upload to Docker Hub:
+
+1. On Docker Hub, open Account settings, then Personal access tokens, and create a token with "Read & Write" access.
+2. On GitHub, open the repository's Settings, then Secrets and variables, then Actions. Add a secret named `DOCKERHUB_TOKEN` with the token as its value.

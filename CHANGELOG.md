@@ -9,6 +9,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Added
 
 - `CLIPTUBE_PASSWORD` to protect ClipTube with a password.
+- Docker images are built automatically for each release and every month, also for ARM computers such as the Raspberry Pi.
 - `MAX_STORAGE_GB` to limit the disk space that clips use.
 
 ### Changed
