@@ -20,7 +20,9 @@ export default function VideoCard({ video, range, onRangeChange }: Props) {
   const [playerError, setPlayerError] = useState('');
   const mountRef = useRef<HTMLDivElement>(null);
   const startRef = useRef(range.start);
-  startRef.current = range.start;
+  useEffect(() => {
+    startRef.current = range.start;
+  }, [range.start]);
 
   useEffect(() => {
     if (!previewing || !mountRef.current) return;

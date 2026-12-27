@@ -24,7 +24,7 @@ const FORMATS = [
 const DEFAULT_RESOLUTION = 720;
 const label = 'block text-xs font-medium text-muted-foreground uppercase tracking-widest mb-2';
 const select =
-  'w-full bg-muted/50 border border-border rounded-lg px-3 py-2.5 text-sm text-foreground font-medium focus:outline-none focus:border-primary/50 [&>option]:bg-card';
+  'w-full bg-muted/50 border border-border rounded-lg px-3 py-2.5 text-sm text-foreground font-medium focus:outline-hidden focus:border-primary/50 [&>option]:bg-card';
 
 type Props = {
   video: VideoInfo;

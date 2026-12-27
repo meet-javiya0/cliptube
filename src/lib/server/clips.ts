@@ -18,6 +18,8 @@ function envNumber(name: string, fallback: number): number {
 const ATTEMPTS = 3;
 const MAX_TIMER_MS = 2 ** 31 - 1; // Longer timers fire immediately.
 const JOB_TIMEOUT_MS = Math.min(envNumber('CLIP_TIMEOUT_MINUTES', 30) * 60_000, MAX_TIMER_MS);
+const MAX_STORAGE_BYTES = envNumber('MAX_STORAGE_GB', 10) * 1024 ** 3;
+const STORAGE_CHECK_MS = 2000;
 const FILE_TTL_MS = Math.min(envNumber('CLIP_TTL_MINUTES', 30) * 60_000, MAX_TIMER_MS);
 
 type StoredClip = { path: string; dir: string; fileName: string; size: number };
@@ -146,13 +148,38 @@ async function addSubtitles(
   return output;
 }
 
+async function usedStorage(): Promise<number> {
+  let total = 0;
+  for (const dir of clipDirs) {
+    for (const name of await readdir(dir).catch(() => [])) {
+      total += await stat(join(dir, name)).then(
+        (file) => file.size,
+        () => 0
+      );
+    }
+  }
+  return total;
+}
+
+const storageFull = () =>
+  new UserError('The server is out of storage. Remove finished clips and try again.', 507);
+
 /** Creates a clip, stores it for a limited time and reports progress along the way. */
 export async function createClip(clip: ClipRequest, clientSignal: AbortSignal, emit: Emit) {
   await limiter.run(
     async () => {
-      const signal = AbortSignal.any([clientSignal, AbortSignal.timeout(JOB_TIMEOUT_MS)]);
+      if ((await usedStorage()) >= MAX_STORAGE_BYTES) throw storageFull();
+      const overLimit = new AbortController();
+      const signal = AbortSignal.any([
+        clientSignal,
+        overLimit.signal,
+        AbortSignal.timeout(JOB_TIMEOUT_MS),
+      ]);
       const dir = await mkdtemp(join(tmpdir(), 'cliptube-'));
       clipDirs.add(dir);
+      const storageCheck = setInterval(async () => {
+        if ((await usedStorage()) > MAX_STORAGE_BYTES) overLimit.abort(storageFull());
+      }, STORAGE_CHECK_MS);
       try {
         let path = await download(clip, dir, signal, emit);
         if (clip.format === 'gif') {
@@ -160,7 +187,7 @@ export async function createClip(clip: ClipRequest, clientSignal: AbortSignal, e
         } else if (clip.format === 'mp4') {
           path = await addSubtitles(path, dir, clip, signal, emit);
         }
-        const { size } = await stat(path);
+        const { size } = await stat(/* turbopackIgnore: true */ path);
         signal.throwIfAborted();
 
         const id = randomUUID();
@@ -171,6 +198,8 @@ export async function createClip(clip: ClipRequest, clientSignal: AbortSignal, e
       } catch (err) {
         await removeDir(dir);
         throw err;
+      } finally {
+        clearInterval(storageCheck);
       }
     },
     clientSignal,
